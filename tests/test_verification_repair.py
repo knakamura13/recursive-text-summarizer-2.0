@@ -237,6 +237,7 @@ def test_verify_and_repair_does_not_publish_initially_unsupported_factual_claim(
             return GenerationResult(json.dumps(response), "fake", request.model)
 
     draft = "Of the 16 people, one person died."
+    # Rewrites before dropping are covered by their own tests.
     result = verify_and_repair(
         draft,
         source_id="a" * 64,
@@ -251,7 +252,7 @@ def test_verify_and_repair_does_not_publish_initially_unsupported_factual_claim(
             timeout_seconds=30,
             context_window_tokens=8192,
         ),
-        config=VerificationConfig(enabled=True),
+        config=VerificationConfig(enabled=True, max_repair_passes=0),
     )
 
     assert result.failed
@@ -350,6 +351,8 @@ def test_unusable_escalation_keeps_recorded_verdicts() -> None:
         ClaimVerdict.CONTRADICTED,
     ]
     assert "escalation_classification_failed" in checked.diagnostic_codes
+    # The verifier's own contradicted verdict stands, so no step downgraded it.
+    assert checked.assessments[1].downgrades == ()
     assert checked.selections[1].retrieval_method == "lexical-overlap-required/3"
     assert len(provider.requests) == 4
 
@@ -1231,4 +1234,162 @@ def test_verify_and_repair_exhaustion_with_insufficiently_supported_fails_closed
         "repair",
         "decomposition",
         "classification",
+    ]
+
+
+def test_a_rewrite_that_removes_every_sentence_ends_verification_instead_of_raising() -> None:
+    class RemovingProvider:
+        def __init__(self) -> None:
+            self.operations = []
+
+        def generate(self, request):
+            self.operations.append(request.operation_id)
+            if request.operation_id == "verification-decompose:V01":
+                response = {"spans": [{"span_id": "V01S000001", "anchors": []}]}
+            elif request.operation_id == "verification-classify:V01":
+                response = {"findings": [
+                    {"claim_id": "V01C000001", "verdict": "insufficiently_supported", "evidence": []}
+                ]}
+            elif request.operation_id == "verification-rewrite:V01":
+                item = json.loads(request.input_text.splitlines()[1])["rewrites"][0]
+                response = {"repairs": [{
+                    "span_id": item["span_id"],
+                    "original_hash": item["original_hash"],
+                    "action": "remove",
+                    "replacement": "",
+                }]}
+            else:
+                raise AssertionError(f"unexpected request {request.operation_id}")
+            return GenerationResult(json.dumps(response), "fake", request.model)
+
+    provider = RemovingProvider()
+    draft = "Traders demanded the ferry."
+    result = verify_and_repair(
+        draft,
+        source_id="a" * 64,
+        source_index=build_source_lexical_index(
+            provenance_ids=("S000001",),
+            source={"S000001": "The ferry carried timber across the bay."},
+        ),
+        runtime=VerificationRuntime(
+            provider=provider,
+            counter=ConservativeUtf8TokenCounter(),
+            model="repair-model",
+            timeout_seconds=30,
+            context_window_tokens=8192,
+        ),
+        config=VerificationConfig(enabled=True),
+    )
+
+    assert provider.operations[-1] == "verification-rewrite:V01"
+    assert result.failed
+    assert result.text == draft
+    assert result.repairs == ()
+
+
+class _OperationProvider:
+    """Answers each verification operation from `answer(operation, payload)`."""
+
+    def __init__(self, answer) -> None:
+        self.answer = answer
+        self.requests = []
+
+    def generate(self, request):
+        self.requests.append(request)
+        payload = json.loads(request.input_text.splitlines()[1])
+        return GenerationResult(
+            json.dumps(self.answer(request.operation_id, payload)), "fake", request.model
+        )
+
+
+def _contradiction_and_unsupported_answer(operation, payload):
+    """`42` is contradicted (atomic and fallback); `blue` is unsupported."""
+    if operation.startswith("verification-decompose:"):
+        return {"spans": [
+            {"span_id": item["span_id"], "anchors": ["42"] if "42" in item["text"] else []}
+            for item in payload
+        ]}
+    if operation.startswith("verification-classify:"):
+        findings = []
+        for claim in payload["claims"]:
+            text = claim["span_text"]
+            if "42" in text:
+                verdict, quote = "contradicted", "value is 41"
+            elif "blue" in text:
+                verdict, quote = "insufficiently_supported", None
+            else:
+                verdict, quote = "supported", text.strip()
+            findings.append({
+                "claim_id": claim["claim_id"],
+                "verdict": verdict,
+                "evidence": [] if quote is None
+                else [{"segment_id": "S000001", "exact_quote": quote}],
+            })
+        return {"findings": findings}
+    key = "repairs" if operation.startswith("verification-repair:") else "rewrites"
+    # A contradiction repair replaces the span's text whole, its trailing space
+    # included; a rewrite keeps the span's spacing itself.
+    replacements = {"42": "The value is 41. ", "blue": "The box is red."}
+    return {"repairs": [
+        {
+            "span_id": item["span_id"],
+            "original_hash": item["original_hash"],
+            "action": "replace",
+            "replacement": next(
+                text for word, text in replacements.items() if word in item["span_text"]
+            ),
+        }
+        for item in payload[key]
+    ]}
+
+
+def test_contradicted_and_unsupported_spans_are_fixed_in_one_repair_pass() -> None:
+    provider = _OperationProvider(_contradiction_and_unsupported_answer)
+    draft = "The value is 42. The box is blue."
+
+    result = verify_and_repair(
+        draft,
+        source_id="a" * 64,
+        source_index=build_source_lexical_index(
+            provenance_ids=("S000001",),
+            source={"S000001": "The value is 41. The box is red."},
+        ),
+        runtime=VerificationRuntime(
+            provider, ConservativeUtf8TokenCounter(), "model", 30, 10_000
+        ),
+        config=VerificationConfig(enabled=True),
+    )
+
+    assert not result.failed
+    assert result.text == "The value is 41. The box is red."
+    operations = [request.operation_id for request in provider.requests]
+    assert operations.index("verification-repair:V01") < operations.index(
+        "verification-rewrite:V01"
+    ) < operations.index("verification-decompose:V02")
+    assert "verification-decompose:V03" not in operations
+    # The contradicted span's repair request is the one it was before rewrites.
+    repair = next(r for r in provider.requests if r.operation_id == "verification-repair:V01")
+    spans = split_draft_spans(draft, pass_index=1)
+    expected = build_repair_request(
+        (
+            RepairWorkItem(
+                span=spans[0],
+                triggering_claim_ids=("V01C000001",),
+                evidence=(SourcePassage("S000001", "The value is 41. The box is red."),),
+                preserved_anchors=(),
+            ),
+        ),
+        source_id="a" * 64,
+        runtime=VerificationRuntime(
+            provider, ConservativeUtf8TokenCounter(), "model", 30, 10_000
+        ),
+        max_output_tokens=VerificationConfig().output_reserve_tokens,
+    )
+    assert (repair.instructions, repair.input_text) == (expected.instructions, expected.input_text)
+    assert {event.span_id: event.triggering_claim_ids for event in result.repairs} == {
+        "V01S000001": ("V01C000001",),
+        "V01S000002": ("V01C000003",),
+    }
+    assert [item.prompt_version for item in result.phase_generations if item.phase == "repair"] == [
+        "verification-repair/1", "verification-rewrite/1",
     ]

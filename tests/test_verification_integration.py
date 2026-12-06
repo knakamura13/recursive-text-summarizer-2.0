@@ -19,6 +19,7 @@ from summarizer.providers.base import GenerationRequest, GenerationResult
 from summarizer.segmentation import CacheCoordinator, SegmentationConfig
 from summarizer.text import default_sentence_tokenizer
 from summarizer.runtime.observers import RuntimeObserver, StageName
+from tests.test_section_prose import unchanged_rewrite
 from summarizer.verification import (
     SourceLexicalEntry,
     SourceLexicalIndex,
@@ -348,6 +349,8 @@ def test_pipeline_publishes_verified_sentence_subset_with_source_evidence_and_pr
                         }
                     )
                 payload = {"findings": findings}
+            elif operation.startswith("verification-rewrite:"):
+                payload = unchanged_rewrite(request)
             elif operation.startswith("compression:"):
                 payload = VerificationPipelineProvider._compression(request)
             else:  # pragma: no cover - unexpected calls indicate a pipeline regression
@@ -382,6 +385,17 @@ def test_pipeline_publishes_verified_sentence_subset_with_source_evidence_and_pr
             "text": "The lake froze in 1911.",
             "verdict": "insufficiently_supported",
             "reason": 'The source does not support "froze in 1911".',
+            "claims": [
+                {
+                    "claim_id": claim_id,
+                    "verdict": "insufficiently_supported",
+                    "verifier_verdicts": ["insufficiently_supported"],
+                    "downgrades": [],
+                    "evidence_ids": ["D000001"],
+                    "retrieval_complete": True,
+                }
+                for claim_id in ("V01C000003", "V01C000004")
+            ],
         }
     ]
     sentence = publication["sentences"][0]

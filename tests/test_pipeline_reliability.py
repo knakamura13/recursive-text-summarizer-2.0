@@ -1397,3 +1397,97 @@ def test_pipeline_without_audit_path_returns_text_without_publishing(
     assert result.final.text == "A cached final draft."
     assert result.final.audit is None
     assert not summary_path.exists()
+
+
+_STORY = (
+    "The harbour opened in May after a long winter.",
+    "The ferry carried timber across the bay each week.",
+    "Fishermen repaired their nets on the northern pier.",
+    "The council paved the coastal road in early June.",
+    "A storm damaged the lighthouse roof in late July.",
+    "Volunteers rebuilt the roof before the autumn fair.",
+)
+
+
+class LongEditorialProvider(CountingProvider):
+    """The leaf is near the target, the editorial doubles it, and the verifier supports it."""
+
+    def generate(self, request: GenerationRequest) -> GenerationResult:
+        operation = request.operation_id or ""
+        if operation == "editorial-final":
+            self.requests.append(request)
+            payload: dict[str, object] = {"text": " ".join(_STORY)}
+        elif operation == "D000001":
+            self.requests.append(request)
+            payload = {
+                "summary": " ".join(_STORY[:3]),
+                "content_units": [],
+                "entities": [],
+                "qualifications": [],
+                "contradictions": [],
+                "quotations": [],
+                "provenance": ["D000001"],
+                "level": 0,
+            }
+        elif operation.startswith("verification-decompose:"):
+            self.requests.append(request)
+            spans = json.loads(request.input_text.splitlines()[1])
+            payload = {"spans": [{"span_id": item["span_id"], "anchors": []} for item in spans]}
+        elif operation.startswith("verification-classify:"):
+            self.requests.append(request)
+            claims = json.loads(request.input_text.splitlines()[1])["claims"]
+            payload = {"findings": [
+                {
+                    "claim_id": claim["claim_id"],
+                    "verdict": "supported",
+                    "evidence": [{
+                        "segment_id": claim["evidence"][0]["segment_id"],
+                        "exact_quote": claim["span_text"].strip(),
+                    }],
+                }
+                for claim in claims
+            ]}
+        else:
+            return super().generate(request)
+        return GenerationResult(json.dumps(payload), "fake", request.model, 1, 1)
+
+
+def test_a_trimmed_editorial_is_planned_cached_and_reused_on_resume(tmp_path) -> None:
+    document = ingest_text(" ".join(_STORY))
+    audit_path = tmp_path / "audit.json"
+    app = AppConfig(output_path=tmp_path / "summary.txt", model="gpt-4o-mini", timeout_seconds=30)
+    config = PipelineConfig(
+        target_words=len(" ".join(_STORY[:3]).split()),
+        audit_path=audit_path,
+        cache=CacheConfig(enabled=True, root=tmp_path / "cache"),
+        reliability=ReliabilityConfig(run_id="trimmed-run"),
+        verification=VerificationConfig(enabled=True),
+    )
+    provider = LongEditorialProvider()
+
+    first = run_pipeline(
+        document, provider, Counter(), app=app, strategy=_direct_strategy(), config=config
+    )
+
+    operations = [request.operation_id for request in provider.requests]
+    assert "compression:TC01K000001" in operations
+    assert not any(operation.startswith("compression:C") for operation in operations)
+    assert len(first.final.text.split()) < len(" ".join(_STORY).split())
+
+    resumed_provider = LongEditorialProvider()
+    resumed = run_pipeline(
+        document,
+        resumed_provider,
+        Counter(),
+        app=app,
+        strategy=_direct_strategy(),
+        config=PipelineConfig(
+            **{
+                **config.__dict__,
+                "reliability": ReliabilityConfig(run_id="trimmed-run", run_mode="resume"),
+            }
+        ),
+    )
+
+    assert resumed_provider.requests == []
+    assert resumed.final.text == first.final.text
