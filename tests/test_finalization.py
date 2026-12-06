@@ -1424,6 +1424,39 @@ def test_a_rewrite_without_a_full_stop_does_not_swallow_the_next_sentence(tmp_pa
     assert following not in " ".join(removed)
 
 
+def test_rewrites_whose_answers_overflow_the_output_reserve_go_in_separate_requests(
+    tmp_path,
+) -> None:
+    nets = "Fishermen repaired their nets on the northern pier."
+    rewrites = {
+        _EMBELLISHED: _FERRY,
+        "Fishermen repaired their nets on the northern pier after storms.": nets,
+    }
+
+    run, provider, _audit_path = _finalize_draft(
+        tmp_path,
+        source=f"{_KEPT} {_FERRY} {nets}",
+        draft=f"{_KEPT} {_EMBELLISHED} Fishermen repaired their nets on the northern pier after storms.",
+        decide=_supported_when_quoted,
+        rewrite=lambda text: rewrites[text.strip()],
+        # One rewrite answer fits this reserve, two do not, though both
+        # rewrites fit one request's input.
+        output_reserve_tokens=260,
+    )
+
+    result = run()
+
+    rewrite_requests = [
+        request for request in provider.requests
+        if request.operation_id.startswith("verification-rewrite:")
+    ]
+    assert [
+        len(json.loads(request.input_text.splitlines()[1])["rewrites"])
+        for request in rewrite_requests
+    ] == [1, 1]
+    assert result.text == f"{_KEPT} {_FERRY} {nets}"
+
+
 def test_a_fully_repaired_draft_publishes_whole(tmp_path) -> None:
     run, _provider, audit_path = _finalize_draft(
         tmp_path,

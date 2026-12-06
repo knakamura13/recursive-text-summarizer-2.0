@@ -1632,6 +1632,28 @@ def _rewrite_items(
 _SENTENCE_END = re.compile(r"([.!?])[\"'”’)\]]*$")
 
 
+def _measure_repair_answer(batch: Sequence[RepairWorkItem], counter: TokenCounter) -> int:
+    """Expected size of a repair or rewrite answer, for packing under the output reserve.
+
+    Every record repeats its span id and 64-character hash, even a removal,
+    and a replacement is expected to be about as long as the span it replaces.
+    """
+    return counter.count(json.dumps(
+        {
+            "repairs": [
+                {
+                    "span_id": item.span.span_id,
+                    "original_hash": item.span.content_hash,
+                    "action": "replace",
+                    "replacement": item.span.text,
+                }
+                for item in batch
+            ]
+        },
+        ensure_ascii=False,
+    ))
+
+
 def _keep_span_spacing(proposal: RepairProposal, span: DraftSpan) -> RepairProposal:
     """Keep a rewritten span a sentence of its own, apart from its neighbours.
 
@@ -3363,6 +3385,7 @@ def _verify_and_repair(
             measure_request=lambda batch: _measure_request_tokens(
                 repair_request(batch), runtime.counter,
             ),
+            measure_answer=lambda batch: _measure_repair_answer(batch, runtime.counter),
             runtime=runtime,
             config=config,
         )
@@ -3411,6 +3434,7 @@ def _verify_and_repair(
             measure_request=lambda batch: _measure_request_tokens(
                 rewrite_request(batch), runtime.counter,
             ),
+            measure_answer=lambda batch: _measure_repair_answer(batch, runtime.counter),
             runtime=runtime,
             config=config,
         )
