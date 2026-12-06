@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import bisect
 import hashlib
 import json
 import re
@@ -1683,23 +1684,25 @@ _HYPHEN_BREAK = re.compile(r"(?<=[^\W\d_])[-­‐‑]([^\S\n]*\n\s*)(?=[^\W\d_])
 
 
 def _normalized_with_offsets(
-    text: str, *, hyphen_break: str | None = None
-) -> tuple[str, list[int]]:
+    text: str, *, join_hyphen_breaks: bool = False
+) -> tuple[str, list[int], frozenset[int]]:
     """`text` with whitespace runs collapsed to one space, Latin ligatures
     spelled out (the "fi" ligature becomes "fi"), and quote marks and dashes
     made plain, with the original offset of every normalized character.
 
-    `hyphen_break` rewrites a word split at a line break: "drop" joins it
-    without the hyphen ("re-\\nfitting" to "refitting"), "keep" joins it with
-    the hyphen ("bias-\\nvariance" to "bias-variance"). None leaves it as a
-    hyphen and a space.
+    With `join_hyphen_breaks`, a word split by a hyphen at a line break is
+    joined without the hyphen ("re-\\nfitting" to "refitting"). The third
+    value holds the normalized positions where such a hyphen was taken out, so
+    a quote may still put one there ("bias-variance"). Without it, the split
+    stays a hyphen and a space, and the third value is empty.
     """
     skipped: set[int] = set()
-    if hyphen_break is not None:
+    rejoined: list[int] = []
+    if join_hyphen_breaks:
         for match in _HYPHEN_BREAK.finditer(text):
+            skipped.add(match.start())
             skipped.update(range(*match.span(1)))
-            if hyphen_break == "drop":
-                skipped.add(match.start())
+            rejoined.append(match.end(1))
     characters: list[str] = []
     offsets: list[int] = []
     for index, character in enumerate(text):
@@ -1713,21 +1716,41 @@ def _normalized_with_offsets(
         for folded in _LIGATURES.get(character, character):
             characters.append(folded.translate(_QUOTE_EQUIVALENTS))
             offsets.append(index)
-    return "".join(characters), offsets
+    breaks = frozenset(bisect.bisect_left(offsets, source) for source in rejoined)
+    return "".join(characters), offsets, breaks
 
 
-def _find_whole_characters(normalized: str, offsets: list[int], wanted: str) -> int:
-    """The first position of `wanted` in `normalized` that neither begins nor
-    ends inside one spelled-out ligature, or -1."""
-    position = normalized.find(wanted)
-    while position >= 0:
-        end = position + len(wanted)
-        starts_inside = position > 0 and offsets[position - 1] == offsets[position]
-        ends_inside = end < len(offsets) and offsets[end] == offsets[end - 1]
-        if not starts_inside and not ends_inside:
-            return position
-        position = normalized.find(wanted, position + 1)
-    return -1
+def _whole_characters(offsets: list[int], start: int, end: int) -> bool:
+    """True when the normalized span `[start, end)` neither begins nor ends
+    inside one spelled-out ligature."""
+    starts_inside = start > 0 and offsets[start - 1] == offsets[start]
+    ends_inside = end < len(offsets) and offsets[end] == offsets[end - 1]
+    return not starts_inside and not ends_inside
+
+
+def _find_quote(
+    normalized: str, offsets: list[int], breaks: frozenset[int], wanted: str
+) -> tuple[int, int] | None:
+    """The first span of `normalized` that `wanted` copies, or None.
+
+    A hyphen in `wanted` matches a hyphen in `normalized`, or nothing at a
+    position in `breaks`, where a line-end hyphen was taken out. Each line
+    break is decided on its own, so one quote can keep the hyphen of
+    "bias-\\nvariance" and drop the hyphen of "de-\\npends".
+    """
+    pattern = re.compile(
+        "".join("(-?)" if character == "-" else re.escape(character) for character in wanted)
+    )
+    match = pattern.search(normalized)
+    while match is not None:
+        joined_only_at_breaks = all(
+            match.group(group) or match.start(group) in breaks
+            for group in range(1, (pattern.groups or 0) + 1)
+        )
+        if joined_only_at_breaks and _whole_characters(offsets, match.start(), match.end()):
+            return match.start(), match.end()
+        match = pattern.search(normalized, match.start() + 1)
+    return None
 
 
 def locate_quote(quote: str, passage: str) -> str | None:
@@ -1735,10 +1758,11 @@ def locate_quote(quote: str, passage: str) -> str | None:
 
     An exact substring is its own match. Otherwise the quote matches when it is
     a contiguous substring of the passage after both collapse whitespace,
-    spell out Latin ligatures, and make quote marks and dashes plain. A word the passage splits with a hyphen at a line break also matches
-    joined, with or without the hyphen. The passage's original text for that
-    range is returned. Nothing looser counts: every other character must be the
-    same.
+    spell out Latin ligatures, and make quote marks and dashes plain. A word
+    that the passage splits with a hyphen at a line break also matches joined,
+    with or without the hyphen, decided separately for each line break. The
+    passage's original text for that range is returned. Nothing looser
+    counts: every other character must be the same.
     """
     if not quote.strip():
         return None
@@ -1747,14 +1771,12 @@ def locate_quote(quote: str, passage: str) -> str | None:
     wanted = _normalized_with_offsets(quote.strip())[0].strip()
     if not wanted:
         return None
-    modes: tuple[str | None, ...] = (None,)
-    if _HYPHEN_BREAK.search(passage):
-        modes = (None, "drop", "keep")
-    for mode in modes:
-        normalized, offsets = _normalized_with_offsets(passage, hyphen_break=mode)
-        position = _find_whole_characters(normalized, offsets, wanted)
-        if position >= 0:
-            return passage[offsets[position] : offsets[position + len(wanted) - 1] + 1]
+    views = [False, True] if _HYPHEN_BREAK.search(passage) else [False]
+    for join in views:
+        normalized, offsets, breaks = _normalized_with_offsets(passage, join_hyphen_breaks=join)
+        span = _find_quote(normalized, offsets, breaks, wanted)
+        if span is not None:
+            return passage[offsets[span[0]] : offsets[span[1] - 1] + 1]
     return None
 
 

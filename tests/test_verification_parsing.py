@@ -329,6 +329,10 @@ _PDF_PASSAGE = (
         ("The bias-variance trade-off", "The bias-\nvariance trade-oﬀ"),
         ("trade-off depends on k.", "trade-oﬀ de-\npends on k."),
         ("trade-off de- pends on k.", "trade-oﬀ de-\npends on k."),
+        (
+            "The bias-variance trade-off depends on k.",
+            "The bias-\nvariance trade-oﬀ de-\npends on k.",
+        ),
     ),
 )
 def test_a_quote_differing_only_by_ligatures_or_line_end_hyphens_is_recorded_as_the_source_text(
@@ -345,6 +349,8 @@ def test_a_quote_differing_only_by_ligatures_or_line_end_hyphens_is_recorded_as_
     (
         "We avoid fitting the model.",
         "trade-off de pends on k.",
+        "trade-off de-pends on-k.",
+        "We avoid re-fitting the model.",
         "We avoid ref",
         "Its cost is 1/2 of that",
         "or 102 units.",
