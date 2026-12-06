@@ -13,7 +13,7 @@ from pypdf.generic import (
 from summarizer_web.ingestion.common import ImportFailure, clean_text, ignore_progress
 from summarizer_web.ingestion.extract import assemble
 from summarizer_web.ingestion.ocr import TESSERACT_INSTALL_HINT
-from summarizer_web.ingestion.pdf import detect_layout_headings, extract_pdf
+from summarizer_web.ingestion.pdf import detect_layout_headings, extract_pdf, without_glyph_names
 
 FIXTURES = Path(__file__).parent / "fixtures" / "import"
 
@@ -56,6 +56,20 @@ def _save(path: Path, writer: PdfWriter) -> Path:
     with path.open("wb") as handle:
         writer.write(handle)
     return path
+
+
+def test_text_layer_drops_figure_glyph_name_runs_and_keeps_the_body(tmp_path: Path):
+    path = _save(*_pdf_with_text(tmp_path, ["Body before /g3/g1/g4/g1 body after; /g7 alone stays."]))
+
+    extraction = extract_pdf(path, ignore_progress, None)
+
+    assert extraction.pages[0].text == "Body before  body after; /g7 alone stays."
+
+
+def test_lines_made_only_of_glyph_names_go_without_leaving_blank_lines():
+    raw = "5.1 Cross-Validation 199\n/g3/g1/g4/g1\n  /g6 /g1/g1  \nThe text resumes /g2/g2 here."
+
+    assert without_glyph_names(raw) == "5.1 Cross-Validation 199\nThe text resumes  here."
 
 
 _BODIES = [

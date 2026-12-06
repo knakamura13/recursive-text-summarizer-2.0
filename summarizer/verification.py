@@ -1672,30 +1672,73 @@ _QUOTE_EQUIVALENTS = str.maketrans(
 )
 
 
-def _normalized_with_offsets(text: str) -> tuple[str, list[int]]:
-    """`text` with whitespace runs collapsed to one space and quote marks and
-    dashes made plain, with the original offset of every normalized character."""
+# The Latin ligatures a PDF text layer uses for "ff", "fi", "fl", "ffi", "ffl"
+# and "st". Only these fold: wider compatibility folding would read a
+# superscript "10²" as "102", a different number.
+_LIGATURES = {chr(code): unicodedata.normalize("NFKC", chr(code)) for code in range(0xFB00, 0xFB07)}
+
+# A word a PDF text layer split at the end of a line: a letter, a hyphen, a
+# whitespace run holding a line break, and a letter.
+_HYPHEN_BREAK = re.compile(r"(?<=[^\W\d_])[-­‐‑]([^\S\n]*\n\s*)(?=[^\W\d_])")
+
+
+def _normalized_with_offsets(
+    text: str, *, hyphen_break: str | None = None
+) -> tuple[str, list[int]]:
+    """`text` with whitespace runs collapsed to one space, Latin ligatures
+    spelled out (the "fi" ligature becomes "fi"), and quote marks and dashes
+    made plain, with the original offset of every normalized character.
+
+    `hyphen_break` rewrites a word split at a line break: "drop" joins it
+    without the hyphen ("re-\\nfitting" to "refitting"), "keep" joins it with
+    the hyphen ("bias-\\nvariance" to "bias-variance"). None leaves it as a
+    hyphen and a space.
+    """
+    skipped: set[int] = set()
+    if hyphen_break is not None:
+        for match in _HYPHEN_BREAK.finditer(text):
+            skipped.update(range(*match.span(1)))
+            if hyphen_break == "drop":
+                skipped.add(match.start())
     characters: list[str] = []
     offsets: list[int] = []
     for index, character in enumerate(text):
+        if index in skipped:
+            continue
         if character.isspace():
             if characters and characters[-1] != " ":
                 characters.append(" ")
                 offsets.append(index)
             continue
-        characters.append(character.translate(_QUOTE_EQUIVALENTS))
-        offsets.append(index)
+        for folded in _LIGATURES.get(character, character):
+            characters.append(folded.translate(_QUOTE_EQUIVALENTS))
+            offsets.append(index)
     return "".join(characters), offsets
+
+
+def _find_whole_characters(normalized: str, offsets: list[int], wanted: str) -> int:
+    """The first position of `wanted` in `normalized` that neither begins nor
+    ends inside one spelled-out ligature, or -1."""
+    position = normalized.find(wanted)
+    while position >= 0:
+        end = position + len(wanted)
+        starts_inside = position > 0 and offsets[position - 1] == offsets[position]
+        ends_inside = end < len(offsets) and offsets[end] == offsets[end - 1]
+        if not starts_inside and not ends_inside:
+            return position
+        position = normalized.find(wanted, position + 1)
+    return -1
 
 
 def locate_quote(quote: str, passage: str) -> str | None:
     """The passage text a verifier quote copies, or None when it copies none.
 
     An exact substring is its own match. Otherwise the quote matches when it is
-    a contiguous substring of the passage after both collapse whitespace and
-    make quote marks and dashes plain, and the passage's original text for
-    that range is returned. Nothing looser counts: every other character must
-    be the same.
+    a contiguous substring of the passage after both collapse whitespace,
+    spell out Latin ligatures, and make quote marks and dashes plain. A word the passage splits with a hyphen at a line break also matches
+    joined, with or without the hyphen. The passage's original text for that
+    range is returned. Nothing looser counts: every other character must be the
+    same.
     """
     if not quote.strip():
         return None
@@ -1704,11 +1747,15 @@ def locate_quote(quote: str, passage: str) -> str | None:
     wanted = _normalized_with_offsets(quote.strip())[0].strip()
     if not wanted:
         return None
-    normalized, offsets = _normalized_with_offsets(passage)
-    position = normalized.find(wanted)
-    if position < 0:
-        return None
-    return passage[offsets[position] : offsets[position + len(wanted) - 1] + 1]
+    modes: tuple[str | None, ...] = (None,)
+    if _HYPHEN_BREAK.search(passage):
+        modes = (None, "drop", "keep")
+    for mode in modes:
+        normalized, offsets = _normalized_with_offsets(passage, hyphen_break=mode)
+        position = _find_whole_characters(normalized, offsets, wanted)
+        if position >= 0:
+            return passage[offsets[position] : offsets[position + len(wanted) - 1] + 1]
+    return None
 
 
 def _validated_finding(
