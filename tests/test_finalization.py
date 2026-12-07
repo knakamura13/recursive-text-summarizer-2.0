@@ -1615,9 +1615,9 @@ class _UnshortenableSourceProvider(_ScriptedVerifier):
         return super().generate(request)
 
 
-def test_a_compressed_source_too_long_for_the_editorial_falls_back_to_the_root_summary(
-    tmp_path,
-) -> None:
+def _finalize_with_an_unshortenable_source(tmp_path, *, target_words: int):
+    """A two-sentence root under the band's floor, over a 79-sentence source
+    that the compressor cannot shorten."""
     from summarizer.budget import ContextWindow, RequestLimits
     from summarizer.config import StrategyConfig
 
@@ -1645,9 +1645,7 @@ def test_a_compressed_source_too_long_for_the_editorial_falls_back_to_the_root_s
         source_id=document.source_id,
         model="test-model",
         timeout_seconds=30,
-        # The root is under the band's floor, so the whole source is compressed
-        # toward the target, and the compressor cannot shorten it.
-        target_words=60,
+        target_words=target_words,
         strategy="direct",
         segments=(segment,),
         nodes=(root,),
@@ -1664,11 +1662,43 @@ def test_a_compressed_source_too_long_for_the_editorial_falls_back_to_the_root_s
         verification=VerificationConfig(enabled=True),
         verification_context_window_tokens=32_768,
     )
+    audit = json.loads(audit_path.read_text(encoding="utf-8"))
+    return result, provider, audit, short_root
+
+
+def test_a_compressed_source_that_ends_further_from_the_target_than_the_root_is_not_used(
+    tmp_path,
+) -> None:
+    # The root (28 words) is under the floor of a 60-word target, so the whole
+    # source (about 1,000 words) is compressed, and the compressor cannot
+    # shorten it. The root is closer to the target, so the editorial is
+    # written from the root.
+    result, provider, audit, short_root = _finalize_with_an_unshortenable_source(
+        tmp_path, target_words=60
+    )
+
+    assert any(r.operation_id.startswith("compression:C") for r in provider.requests)
+    editorial = next(r for r in provider.requests if r.operation_id == "editorial-final")
+    assert json.loads(editorial.input_text.splitlines()[1])["summary"] == short_root
+    assert result.text == short_root
+    assert "source_compression_stalled" in audit["warnings"]
+    assert "editorial_draft_over_allowance" not in audit["warnings"]
+
+
+def test_a_compressed_source_too_long_for_the_editorial_falls_back_to_the_root_summary(
+    tmp_path,
+) -> None:
+    # With a 600-word target the compressed source (about 1,000 words) is
+    # closer than the root (28 words), so it is kept, but it is too long for
+    # the editorial request.
+    result, provider, audit, short_root = _finalize_with_an_unshortenable_source(
+        tmp_path, target_words=600
+    )
 
     assert any(r.operation_id.startswith("compression:C") for r in provider.requests)
     assert result.text == short_root
-    audit = json.loads(audit_path.read_text(encoding="utf-8"))
     assert "editorial_draft_over_allowance" in audit["warnings"]
+    assert "source_compression_stalled" not in audit["warnings"]
     assert audit["publication"]["kind"] == "editorial"
 
 

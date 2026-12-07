@@ -5,10 +5,12 @@ is first lightly trimmed (work ids `TC..`), and the trimmed text is what gets
 verified. A draft that cannot be shortened without losing facts is verified
 at its longer length. If the compressed source is too long for the editorial
 request but the root summary fits, the editorial is written from the root
-summary (warning `editorial_draft_over_allowance`). During verification, a
-sentence the verifier finds insufficiently supported is rewritten once from
-its retrieved evidence (within `max_repair_passes`) and verified again before
-it can be dropped.
+summary (warning `editorial_draft_over_allowance`). When the root is under the
+band's floor and compressing the whole source ends further from the target
+than the root, the root is kept (warning `source_compression_stalled`).
+During verification, a sentence the verifier finds insufficiently supported
+is rewritten once from its retrieved evidence (within `max_repair_passes`)
+and verified again before it can be dropped.
 
 With verification enabled, exactly one of two verified texts is published:
 
@@ -742,7 +744,15 @@ def _prepare_root_for_editorial(
     limits: RequestLimits | None = None,
     reserve_work: Callable[[tuple[str, ...]], None] | None = None,
     work_prefix: str = "",
-) -> tuple[SummaryNode, tuple[GenerationResult, ...]]:
+) -> tuple[SummaryNode, tuple[GenerationResult, ...], tuple[str, ...]]:
+    """Compress the root, or the whole source when the root is under the band's floor.
+
+    Returns the record the editorial is written from, every compression
+    request's result, and warning codes. A compressor can stop shortening the
+    whole source far above the target. When the result ends further from the
+    target than the root it replaces, the root is kept and the warning
+    `source_compression_stalled` says so.
+    """
     source_text = _compression_source_text(
         root,
         target_words=target_words,
@@ -750,7 +760,7 @@ def _prepare_root_for_editorial(
         segments=segments,
     )
     if source_text is None:
-        return root, ()
+        return root, (), ()
     coordinator = getattr(provider, "cache_coordinator", None)
     if coordinator is not None and not isinstance(coordinator, CacheCoordinator):
         raise TypeError("cache_coordinator must be a CacheCoordinator")
@@ -769,7 +779,11 @@ def _prepare_root_for_editorial(
         work_prefix=work_prefix,
         owned_ids=owned_segment_ids(root),
     )
-    return root.model_copy(update={"summary": compressed.text}), compressed.generations
+    if source_text != root.summary:
+        root_distance = abs(word_count(root.summary) - target_words)
+        if abs(word_count(compressed.text) - target_words) >= root_distance:
+            return root, compressed.generations, ("source_compression_stalled",)
+    return root.model_copy(update={"summary": compressed.text}), compressed.generations, ()
 
 
 def _verified_content_unit_draft(
@@ -1655,7 +1669,7 @@ def _draft_and_verify(
     compression_generations: tuple[GenerationResult, ...] = ()
     warnings: tuple[str, ...] = ()
     if source_cores is not None:
-        root, compression_generations = _prepare_root_for_editorial(
+        root, compression_generations, warnings = _prepare_root_for_editorial(
             root,
             provider,
             source_id=source_id,
@@ -1709,7 +1723,7 @@ def _draft_and_verify(
         ):
             raise
         root = uncompressed
-        warnings = ("editorial_draft_over_allowance",)
+        warnings = (*warnings, "editorial_draft_over_allowance")
         editorial = write(root)
     observer.emit(StageEvent(StageName.WRITING, "completed", detail=detail))
     # The cut-off ending is taken from the model's own draft, before literal

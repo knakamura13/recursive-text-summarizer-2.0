@@ -81,8 +81,11 @@ JSON paths read by the web application (offsets are code points, i.e. Python
 - `warnings[]`: `verified_sentence_subset`, `verified_content_unit_fallback`,
   `editorial_draft_over_allowance` (the text compressed from the whole source
   was too long for the editorial to rewrite, so it was written from the
-  shorter root summary instead), or, in a failure audit written without a
-  publication, `verified_content_unit_fallback_failed`.
+  shorter root summary instead), `source_compression_stalled` (the root
+  summary was under the target band, and compressing the whole source ended
+  further from the target than the root, so the editorial was written from
+  the root), or, in a failure audit written without a publication,
+  `verified_content_unit_fallback_failed`.
 - `verification.passes[]`: the claim verdicts (`assessments[].claim_id`, the
   work id of the claim item events) and evidence identifiers of every
   completed check, ending with the check that produced the published text. An assessment
