@@ -681,12 +681,62 @@ def _pass_prefix(pass_index: int) -> str:
     return f"V{pass_index:02d}"
 
 
+def _quotations(text: str) -> list[tuple[int, int]]:
+    """`(open, close)` offsets of each quotation in `text` whose closing mark is found.
+
+    Double and single quotations are tracked apart. A left quote always opens
+    one. A straight quote opens one when a space, an opening bracket or the
+    start of the text comes before it and no space after it. A right or
+    straight quote closes the open quotation when no space comes before it and
+    no letter or digit after it, so the apostrophe in "I'm" does neither. A
+    quotation never closed is left out.
+    """
+    found: list[tuple[int, int]] = []
+    opened: dict[str, int | None] = {"double": None, "single": None}
+    for index, mark in enumerate(text):
+        if mark not in "\"'“”‘’":
+            continue
+        before = text[index - 1] if index else " "
+        after = text[index + 1] if index + 1 < len(text) else " "
+        kind = "double" if mark in "\"“”" else "single"
+        can_open = (before.isspace() or before in "([{“\"") and not after.isspace()
+        can_close = not before.isspace() and not after.isalnum()
+        if mark in "“‘" or (mark in "\"'" and can_open and opened[kind] is None):
+            opened[kind] = index
+        elif opened[kind] is not None and can_close:
+            found.append((opened[kind], index))
+            opened[kind] = None
+    return found
+
+
+def _sentence_bounds(text: str) -> list[tuple[int, int]]:
+    """Punkt's sentence spans of `text`, joining a break that falls inside a
+    quotation, or that follows one and comes before a lowercase letter, as in
+    "Stop." she said."""
+    raw = list(PunktSentenceTokenizer().span_tokenize(text))
+    quotations = _quotations(text)
+    closes = {close for _, close in quotations}
+    bounds: list[tuple[int, int]] = []
+    for start, end in raw:
+        inside = any(open_ < start <= close for open_, close in quotations)
+        continues = bool(bounds) and bounds[-1][1] - 1 in closes and text[start].islower()
+        if bounds and (inside or continues):
+            bounds[-1] = (bounds[-1][0], end)
+        else:
+            bounds.append((start, end))
+    return bounds
+
+
 def split_draft_spans(text: str, *, pass_index: int) -> tuple[DraftSpan, ...]:
-    """Split text locally while preserving every character exactly once."""
+    """Split text locally while preserving every character exactly once.
+
+    A sentence break inside a quotation is not a span boundary, so a quoted
+    remark of several sentences stays in the sentence that reports it.
+    """
     prefix = _pass_prefix(pass_index)
     if not text:
         raise ValueError("draft text must not be empty")
-    raw = list(PunktSentenceTokenizer().span_tokenize(text))
+    raw = _sentence_bounds(text)
     if not raw:
         raw = [(0, len(text))]
     spans: list[DraftSpan] = []
