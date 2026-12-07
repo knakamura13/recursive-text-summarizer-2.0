@@ -1936,10 +1936,11 @@ _QUOTE_EQUIVALENTS = str.maketrans(
         "\ufb04": "ffl", "\ufb05": "st", "\ufb06": "st",
     }
 )
-# A hyphen that ends a line between two letters. A PDF text layer breaks a
-# word this way ("re-" then "port"), and a model copying it writes the word
-# whole, either without the hyphen ("report") or with it ("well-known").
-_LINE_BREAK_HYPHEN = re.compile(r"(?<=[^\W\d_])-[^\S\n]*\n\s*(?=[^\W\d_])")
+# A hyphen or dash that ends a line between two letters. A PDF text layer
+# breaks a word this way ("re-" then "port"), and a model copying it writes the
+# word whole, either without the hyphen ("report") or with it ("well-known"). A
+# dash before a line break ("observation\u2014" then "that") closes up the same way.
+_LINE_BREAK_HYPHEN = re.compile(r"(?<=[^\W\d_])[-\u2010-\u2015\u2212][^\S\n]*\n\s*(?=[^\W\d_])")
 _LineBreakHyphen = Literal["keep", "drop", "close"]
 # Whitespace a text layer leaves before closing punctuation, as when an italic
 # word sits on its own line ahead of its comma.

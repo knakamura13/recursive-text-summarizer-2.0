@@ -319,7 +319,7 @@ def test_a_quote_differing_by_any_other_character_is_still_rejected(quote) -> No
 # copying a quote writes the letters and joins the word.
 _PDF_PASSAGE = (
     "They keep reﬁtting the model and re-\nport the ﬁtted eﬀect. "
-    "A well-\n  known case. An e-mail."
+    "A well-\n  known case. An e-mail. A new observation\u2014\nthat is, unseen."
 )
 
 
@@ -331,6 +331,9 @@ _PDF_PASSAGE = (
         ("report the fitted effect.", "re-\nport the ﬁtted eﬀect."),
         ("re- port the fitted effect.", "re-\nport the ﬁtted eﬀect."),
         ("A well-known case.", "A well-\n  known case."),
+        # A dash at a line end is closed up too, whichever dash the quote writes.
+        ("observation\u2014that is", "observation\u2014\nthat is"),
+        ("observation-that is", "observation\u2014\nthat is"),
     ),
 )
 def test_a_quote_spelling_out_ligatures_or_joining_a_broken_word_is_recorded_as_the_source_text(
