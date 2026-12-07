@@ -1615,7 +1615,9 @@ class _UnshortenableSourceProvider(_ScriptedVerifier):
         return super().generate(request)
 
 
-def _finalize_with_an_unshortenable_source(tmp_path, *, target_words: int):
+def _finalize_with_an_unshortenable_source(
+    tmp_path, *, target_words: int, provider_class=None
+):
     """A two-sentence root under the band's floor, over a 79-sentence source
     that the compressor cannot shorten."""
     from summarizer.budget import ContextWindow, RequestLimits
@@ -1636,7 +1638,9 @@ def _finalize_with_an_unshortenable_source(tmp_path, *, target_words: int):
         "quotations": [], "provenance": [segment.segment_id], "level": 0,
     })
     root = TreeNode("L0N0001", 0, 0, summary, (), (segment.segment_id,))
-    provider = _UnshortenableSourceProvider("", lambda claim, request: "supported")
+    provider = (provider_class or _UnshortenableSourceProvider)(
+        "", lambda claim, request: "supported"
+    )
     audit_path = tmp_path / "audit.json"
 
     result = finalize_summary(
@@ -1683,6 +1687,36 @@ def test_a_compressed_source_that_ends_further_from_the_target_than_the_root_is_
     assert result.text == short_root
     assert "source_compression_stalled" in audit["warnings"]
     assert "editorial_draft_over_allowance" not in audit["warnings"]
+
+
+class _SlowlyShorteningSourceProvider(_UnshortenableSourceProvider):
+    """A compressor that drops one sentence from each chunk per pass."""
+
+    def generate(self, request):
+        if request.operation_id.startswith("compression:"):
+            self.requests.append(request)
+            chunk = "\n".join(request.input_text.splitlines()[1:-1])
+            sentences = chunk.split(". ")
+            shorter = ". ".join(sentences[:-1]) + "." if len(sentences) > 1 else chunk
+            return GenerationResult(json.dumps({"text": shorter}), "fake", request.model)
+        return super().generate(request)
+
+
+def test_source_compression_stops_once_it_cannot_end_closer_than_the_root(tmp_path) -> None:
+    # The root (28 words) wins unless the compressed source ends under 92
+    # words. The first pass leaves about 900 of 1,000 words, so it stops there.
+    result, provider, audit, short_root = _finalize_with_an_unshortenable_source(
+        tmp_path, target_words=60, provider_class=_SlowlyShorteningSourceProvider
+    )
+
+    passes = {
+        request.operation_id.split(":C")[1][:2]
+        for request in provider.requests
+        if request.operation_id.startswith("compression:C")
+    }
+    assert passes == {"01"}
+    assert result.text == short_root
+    assert "source_compression_stalled" in audit["warnings"]
 
 
 def test_a_compressed_source_too_long_for_the_editorial_falls_back_to_the_root_summary(

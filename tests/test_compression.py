@@ -573,3 +573,33 @@ class _Broken:
 def test_a_provider_defect_is_not_treated_as_a_model_answer() -> None:
     with pytest.raises(ValueError, match="misconfigured"):
         _compress_with(_Broken())
+
+
+def _run_scheduled_with_abandon(drops: dict[int, int], abandon_above: int) -> Scheduled:
+    provider = Scheduled(drops)
+    compress_to_target(
+        " ".join(f"w{index}" for index in range(150)) + ".",
+        provider,
+        source_id="a" * 64,
+        model="m",
+        timeout_seconds=30,
+        target_words=10,
+        abandon_above=abandon_above,
+    )
+    return provider
+
+
+def test_compression_stops_once_it_cannot_reach_the_abandon_length() -> None:
+    # Pass 1 keeps 120 of 150 words. Even if later passes shortened it twice
+    # as much again (to about 77 words), it would stay above 60, so it stops.
+    provider = _run_scheduled_with_abandon({1: 30}, abandon_above=60)
+
+    assert provider.passes == [1]
+
+
+def test_compression_continues_while_the_abandon_length_is_still_reachable() -> None:
+    # Each pass drops 30 words, so the projection stays under 100 and the
+    # passes go on toward the band.
+    provider = _run_scheduled_with_abandon({1: 30, 2: 30, 3: 30, 4: 30}, abandon_above=100)
+
+    assert provider.passes[:4] == [1, 2, 3, 4]

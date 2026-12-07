@@ -778,6 +778,11 @@ def _prepare_root_for_editorial(
         reserve_work=reserve_work,
         work_prefix=work_prefix,
         owned_ids=owned_segment_ids(root),
+        # Compressing the whole source only helps if it ends closer to the
+        # target than the root under the floor, so under 2 x target - root.
+        abandon_above=(
+            2 * target_words - word_count(root.summary) if source_text != root.summary else None
+        ),
     )
     if source_text != root.summary:
         root_distance = abs(word_count(root.summary) - target_words)
