@@ -22,6 +22,7 @@ from pydantic import (
 )
 
 from summarizer.grounding import SourcePassage, serialize_source_passage
+from summarizer.ingestion import PAGE_MARKER
 from summarizer.leaf import _describe, _extract_json_object, _sanitize
 from summarizer.providers.base import (
     GenerationRequest,
@@ -1873,30 +1874,60 @@ def parse_claim_anchors(
 
 
 # Characters a model commonly swaps when copying a quote: curly quotes and
-# apostrophes for straight ones, and dash variants for a hyphen.
+# apostrophes for straight ones, dash variants for a hyphen, and the letters
+# for a ligature that a PDF text layer spelled as one character.
 _QUOTE_EQUIVALENTS = str.maketrans(
     {
         "\u2018": "'", "\u2019": "'", "\u201a": "'", "\u201b": "'", "\u2032": "'",
         "\u201c": '"', "\u201d": '"', "\u201e": '"', "\u201f": '"', "\u2033": '"',
         "\u2010": "-", "\u2011": "-", "\u2012": "-", "\u2013": "-", "\u2014": "-",
         "\u2015": "-", "\u2212": "-",
+        "\ufb00": "ff", "\ufb01": "fi", "\ufb02": "fl", "\ufb03": "ffi",
+        "\ufb04": "ffl", "\ufb05": "st", "\ufb06": "st",
     }
 )
+# A hyphen that ends a line between two letters. A PDF text layer breaks a
+# word this way ("re-" then "port"), and a model copying it writes the word
+# whole, either without the hyphen ("report") or with it ("well-known").
+_LINE_BREAK_HYPHEN = re.compile(r"(?<=[^\W\d_])-[^\S\n]*\n\s*(?=[^\W\d_])")
+_LineBreakHyphen = Literal["keep", "drop", "close"]
+# Whitespace a text layer leaves before closing punctuation, as when an italic
+# word sits on its own line ahead of its comma.
+_SPACE_BEFORE_CLOSER = re.compile(r"\s+(?=[,.;:!?)\]])")
 
 
-def _normalized_with_offsets(text: str) -> tuple[str, list[int]]:
-    """`text` with whitespace runs collapsed to one space and quote marks and
-    dashes made plain, with the original offset of every normalized character."""
+def _normalized_with_offsets(
+    text: str, *, line_break_hyphen: _LineBreakHyphen = "keep"
+) -> tuple[str, list[int]]:
+    """`text` with whitespace runs collapsed to one space and quote marks,
+    dashes and ligatures made plain, with the original offset of every
+    normalized character.
+
+    Page markers and whitespace before closing punctuation are left out. A
+    hyphen that ends a line between letters is kept as written, dropped with
+    the line break after it, or closed up to the next letter.
+    """
+    skipped: set[int] = set()
+    for pattern in (PAGE_MARKER, _SPACE_BEFORE_CLOSER):
+        for match in pattern.finditer(text):
+            skipped.update(range(match.start(), match.end()))
+    if line_break_hyphen != "keep":
+        for match in _LINE_BREAK_HYPHEN.finditer(text):
+            start = match.start() + (line_break_hyphen == "close")
+            skipped.update(range(start, match.end()))
     characters: list[str] = []
     offsets: list[int] = []
     for index, character in enumerate(text):
+        if index in skipped:
+            continue
         if character.isspace():
             if characters and characters[-1] != " ":
                 characters.append(" ")
                 offsets.append(index)
             continue
-        characters.append(character.translate(_QUOTE_EQUIVALENTS))
-        offsets.append(index)
+        for plain in character.translate(_QUOTE_EQUIVALENTS):
+            characters.append(plain)
+            offsets.append(index)
     return "".join(characters), offsets
 
 
@@ -1904,10 +1935,13 @@ def locate_quote(quote: str, passage: str) -> str | None:
     """The passage text a verifier quote copies, or None when it copies none.
 
     An exact substring is its own match. Otherwise the quote matches when it is
-    a contiguous substring of the passage after both collapse whitespace and
-    make quote marks and dashes plain, and the passage's original text for
-    that range is returned. Nothing looser counts: every other character must
-    be the same.
+    a contiguous substring of the passage after both collapse whitespace, make
+    quote marks, dashes and ligatures plain, and leave out page markers and
+    whitespace before closing punctuation, with a word broken by a hyphen at a
+    line end read as written, joined, or joined keeping the hyphen.
+    The passage's original text for that range is returned. Nothing looser
+    counts: every other character must be the same, and a match may not begin
+    or end inside a ligature.
     """
     if not quote.strip():
         return None
@@ -1916,11 +1950,20 @@ def locate_quote(quote: str, passage: str) -> str | None:
     wanted = _normalized_with_offsets(quote.strip())[0].strip()
     if not wanted:
         return None
-    normalized, offsets = _normalized_with_offsets(passage)
-    position = normalized.find(wanted)
-    if position < 0:
-        return None
-    return passage[offsets[position] : offsets[position + len(wanted) - 1] + 1]
+    for line_break_hyphen in ("keep", "drop", "close"):
+        normalized, offsets = _normalized_with_offsets(
+            passage, line_break_hyphen=line_break_hyphen
+        )
+        position = normalized.find(wanted)
+        while position >= 0:
+            end = position + len(wanted)
+            cuts_a_ligature = (
+                position > 0 and offsets[position - 1] == offsets[position]
+            ) or (end < len(offsets) and offsets[end] == offsets[end - 1])
+            if not cuts_a_ligature:
+                return passage[offsets[position] : offsets[end - 1] + 1]
+            position = normalized.find(wanted, position + 1)
+    return None
 
 
 def _validated_finding(

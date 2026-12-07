@@ -2,9 +2,18 @@
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass
 from hashlib import sha256
 from pathlib import Path
+
+# Paged imports (PDF, images) join their page texts with this marker, so it
+# can fall anywhere in canonical text, even inside a sentence.
+PAGE_MARKER = re.compile(r"--- Page \d+ ---")
+
+
+def page_marker(number: int) -> str:
+    return f"--- Page {number} ---"
 
 
 class SourceIngestionError(ValueError):
