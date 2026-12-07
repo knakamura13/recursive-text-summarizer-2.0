@@ -89,10 +89,14 @@ Follow these rules:
 - Preserve material qualifications, uncertainty, and disagreements. Do not
   resolve a conflict or turn a hedge into a statement.
 - Reorganize and deduplicate only to make the result coherent and readable.
-- State concrete events and outcomes directly. Avoid phrases such as "the
-  document details," "the narrative mentions," or vague references to an
-  experience, history, or geographic features. Each sentence should express
-  specific facts that can be checked against the source.
+- State concrete events, outcomes, and ideas directly, as facts. Do not
+  frame them as something the source or its author says, with phrases
+  such as "the document details," "the narrative mentions,"
+  "the author describes," or "the source explains,"
+  even where the record's summary uses it: write what is described instead.
+  Avoid vague references to an experience, history, or geographic features.
+  Each sentence should express specific facts that can be checked against
+  the source.
 - Keep distinct events separate. If mentioning a prior event, name its date or
   other distinguishing context so its people and outcomes cannot be mistaken
   for those of the main event.
@@ -140,10 +144,14 @@ Follow these rules:
 - Preserve material qualifications, uncertainty, and disagreements. Do not
   resolve a conflict or turn a hedge into a statement.
 - Reorganize and deduplicate only to make the result coherent and readable.
-- State concrete events and outcomes directly. Avoid phrases such as "the
-  section details," "the narrative mentions," or vague references to an
-  experience, history, or geographic features. Each sentence should express
-  specific facts that can be checked against the source.
+- State concrete events, outcomes, and ideas directly, as facts. Do not
+  frame them as something the source or its author says, with phrases
+  such as "the section details," "the narrative mentions,"
+  "the author describes," or "the source explains,"
+  even where the record's summary uses it: write what is described instead.
+  Avoid vague references to an experience, history, or geographic features.
+  Each sentence should express specific facts that can be checked against
+  the source.
 - Keep distinct events separate. If mentioning a prior event, name its date or
   other distinguishing context so its people and outcomes cannot be mistaken
   for those of the main event.

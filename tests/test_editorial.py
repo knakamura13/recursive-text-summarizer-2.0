@@ -5,6 +5,7 @@ import pytest
 from summarizer.cache import CacheStore
 from summarizer.editorial import (
     EditorialError,
+    SectionScope,
     build_editorial_request,
     parse_final_draft,
     write_editorial,
@@ -63,6 +64,25 @@ def test_request_is_a_dedicated_genre_neutral_fenced_final_call() -> None:
     assert "S000001" not in request.input_text
     assert "segment_id" not in request.input_text
     assert "provenance" not in request.input_text
+
+
+@pytest.mark.parametrize(
+    "section", (None, SectionScope(section_id="sec-1", heading="Methods"))
+)
+def test_editorial_removes_framing_that_the_record_already_uses(section) -> None:
+    # A sentence such as "The author describes three stages" names no fact
+    # the quotes state, so verification removes it with its facts (#211).
+    request = build_editorial_request(
+        root(),
+        source_id=SOURCE_ID,
+        model="m",
+        timeout_seconds=30,
+        target_words=120,
+        section=section,
+    )
+
+    assert '"the author describes,"' in request.instructions
+    assert "even where the record's summary uses it" in request.instructions
 
 
 def test_editorial_input_drops_an_owned_segment_citation_from_the_summary() -> None:
