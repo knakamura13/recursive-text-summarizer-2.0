@@ -20,6 +20,23 @@ from array import array
 from dataclasses import dataclass
 
 
+# The Latin ligatures U+FB00 to U+FB06 ("ff", "fi", "fl", "ffi", "ffl", "st"), as
+# their letters.
+_LIGATURE_LETTERS = {
+    code: unicodedata.normalize("NFKC", chr(code)) for code in range(0xFB00, 0xFB07)
+}
+
+
+def spell_out_ligatures(text: str) -> str:
+    """`text` with each Latin ligature character written as its letters.
+
+    A PDF text layer may spell "fi" or "ff" as one ligature character. Models
+    read and copy it badly, so a quote of "re\ufb01tting" comes back as "re fitting"
+    or "re-fitting" and matches nothing.
+    """
+    return text.translate(_LIGATURE_LETTERS)
+
+
 def compat_fold(text: str) -> str:
     """`text` with each character folded to its NFKC form."""
     return "".join(unicodedata.normalize("NFKC", char) for char in text)

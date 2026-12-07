@@ -106,7 +106,7 @@ def _map_ligature_glyphs(writer: PdfWriter) -> None:
     )
 
 
-def test_bookmarks_with_ligature_words_are_placed_under_the_text_layers_spelling(tmp_path: Path):
+def test_a_text_layer_spelled_with_ligatures_is_imported_as_letters_and_its_bookmarks_placed(tmp_path: Path):
     path, writer = _pdf_with_text(
         tmp_path,
         [
@@ -123,17 +123,19 @@ def test_bookmarks_with_ligature_words_are_placed_under_the_text_layers_spelling
 
     imported = assemble(extraction)
 
-    # The text layer really spells the words with ligature characters, and the text keeps them.
-    assert "Reﬁning the Estimate" in imported.text
-    assert "Eﬀort and Eﬀect" in imported.text
+    # The text layer spells the words with ligature characters. Import writes the letters,
+    # so every model reads and quotes "fi" and "ff" (#211).
+    assert "Refining the Estimate" in imported.text
+    assert "Effort and Effect" in imported.text
+    assert not any("\ufb00" <= char <= "\ufb06" for char in imported.text)
     assert imported.unplaced_headings == 0
     assert [
         (e.title, e.level, imported.text[e.start : e.end].split(".")[0], e.page_start, e.page_end)
         for e in imported.outline
     ] == [
         ("Overview", 1, "Overview of the book", 1, 1),
-        ("Reﬁning the Estimate", 1, "Reﬁning the Estimate", 2, 2),
-        ("Eﬀort and Eﬀect", 1, "Eﬀort and Eﬀect", 3, 3),
+        ("Refining the Estimate", 1, "Refining the Estimate", 2, 2),
+        ("Effort and Effect", 1, "Effort and Effect", 3, 3),
     ]
 
 
@@ -153,11 +155,11 @@ def test_bookmark_is_placed_on_a_heading_line_with_a_ligature_and_merged_words(t
     imported = assemble(extraction)
 
     # The text layer spells the heading with a ligature and no space after "Rates".
-    assert "Staﬀ Ratesfor p> 1" in imported.text
+    assert "Staff Ratesfor p> 1" in imported.text
     assert imported.unplaced_headings == 0
     assert [(e.title, e.page_start, e.page_end) for e in imported.outline] == [
         ("Overview", 1, 1),
-        ("Staﬀ Ratesfor p> 1", 2, 2),
+        ("Staff Ratesfor p> 1", 2, 2),
     ]
 
 

@@ -30,6 +30,7 @@ from summarizer_web.ingestion.common import (
     has_text,
     plural,
 )
+from summarizer_web.ingestion.folding import spell_out_ligatures
 from summarizer_web.ingestion.ocr import (
     TESSERACT_INSTALL_HINT,
     OcrError,
@@ -578,7 +579,7 @@ def extract_pdf(path: Path, progress: ProgressCallback, tesseract: Tesseract | N
         except Exception:  # A damaged page must not fail the whole Import.
             raw = ""
             unreadable.append(number)
-        layer.append(clean_text(raw))
+        layer.append(clean_text(spell_out_ligatures(raw)))
         progress("extracting", number, page_count, unit="pages")
 
     candidates = sparse_pages(layer)
@@ -588,7 +589,7 @@ def extract_pdf(path: Path, progress: ProgressCallback, tesseract: Tesseract | N
     for number, text in enumerate(layer, start=1):
         recognized = outcomes[number].text if number in outcomes else None
         if recognized is not None and prefer_ocr(text, recognized):
-            pages.append(PageText(number, recognized, ocr=True))
+            pages.append(PageText(number, spell_out_ligatures(recognized), ocr=True))
         else:
             pages.append(PageText(number, text if has_text(text) else ""))
 
