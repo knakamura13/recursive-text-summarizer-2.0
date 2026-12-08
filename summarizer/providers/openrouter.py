@@ -47,6 +47,7 @@ from summarizer.providers.base import (
     ProviderError,
     ProviderRateLimitError,
     ProviderRequestError,
+    OutputLimitError,
     ProviderResponseError,
     ProviderServerError,
     ProviderTimeoutError,
@@ -513,7 +514,7 @@ class OpenRouterProvider:
                 if request.max_output_tokens is not None
                 else "the model's output limit"
             )
-            raise ProviderResponseError(
+            raise OutputLimitError(
                 f"OpenRouter stopped at {limit}; the response is incomplete"
             )
         reason = (

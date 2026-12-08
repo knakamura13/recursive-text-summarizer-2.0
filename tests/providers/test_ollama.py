@@ -14,6 +14,7 @@ from summarizer.providers.base import (
     ProviderConnectionError,
     ProviderRateLimitError,
     ProviderRequestError,
+    OutputLimitError,
     ProviderResponseError,
     ProviderServerError,
     ProviderTimeoutError,
@@ -149,7 +150,7 @@ def test_reports_a_response_cut_off_at_the_output_limit() -> None:
     client = FakeClient(response(done_reason="length"))
     provider = OllamaProvider(client_factory=lambda **_kwargs: client)
 
-    with pytest.raises(ProviderResponseError, match="output token limit of 321"):
+    with pytest.raises(OutputLimitError, match="output token limit of 321"):
         provider.generate(replace(REQUEST, max_output_tokens=321))
 
 

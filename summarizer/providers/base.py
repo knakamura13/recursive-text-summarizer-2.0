@@ -159,6 +159,14 @@ class ProviderResponseError(ProviderError):
     pass
 
 
+class OutputLimitError(ProviderResponseError):
+    """The provider stopped at the output token limit, so the answer is incomplete.
+
+    Re-asking the same request repeats the cut. A caller that can shorten the
+    request, as the leaf stage does by splitting its source, handles it apart.
+    """
+
+
 class RetryErrorCategory(str, Enum):
     """Safe, closed categories for retry diagnostics."""
 

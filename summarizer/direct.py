@@ -1,11 +1,17 @@
 from __future__ import annotations
 
+import functools
 import json
 
 from summarizer.ingestion import SourceDocument
-from summarizer.leaf import LEAF_PROMPT_VERSION, build_leaf_request, parse_leaf_summary
+from summarizer.leaf import (
+    LEAF_PROMPT_VERSION,
+    build_leaf_request,
+    extract_leaf,
+    parse_leaf_summary,
+)
 from summarizer.providers.base import ModelProvider
-from summarizer.runtime.items import ObservedItem, generate_observed, tree_node_id
+from summarizer.runtime.items import ObservedItem, tree_node_id
 from summarizer.runtime.observers import RuntimeObserver, StageName, get_observer
 from summarizer.segmentation import BoundaryKind, CacheCoordinator, SourceSegment
 from summarizer.summaries import LEAF_SCHEMA_VERSION, SummaryNode
@@ -100,12 +106,17 @@ def summarize_direct(
     runtime.raise_if_stopped("before summarizing the document")
 
     def generate() -> SummaryNode:
-        return generate_observed(
+        return extract_leaf(
+            segment,
+            functools.partial(
+                build_leaf_request,
+                model=model,
+                timeout_seconds=timeout_seconds,
+                max_output_tokens=max_output_tokens,
+            ),
             item,
             provider,
-            request,
-            lambda result: parse_leaf_summary(result.text, segment=segment),
-            observer=runtime,
+            runtime,
         )
 
     if coordinator is None:

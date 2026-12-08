@@ -14,6 +14,7 @@ from summarizer.providers.base import (
     ProviderConnectionError,
     ProviderRateLimitError,
     ProviderRequestError,
+    OutputLimitError,
     ProviderResponseError,
     ProviderServerError,
     ProviderTimeoutError,
@@ -174,6 +175,23 @@ def test_rejects_nonempty_terminal_partial_responses(status: str) -> None:
     )
 
     with pytest.raises(ProviderResponseError, match=status):
+        provider.generate(REQUEST)
+
+
+def test_a_response_cut_off_at_the_output_limit_raises_an_output_limit_error() -> None:
+    provider = OpenAIProvider(
+        client_factory=lambda **_kwargs: SimpleNamespace(
+            responses=FakeResponses(
+                SimpleNamespace(
+                    output_text="partial summary",
+                    status="incomplete",
+                    incomplete_details=SimpleNamespace(reason="max_output_tokens"),
+                )
+            )
+        )
+    )
+
+    with pytest.raises(OutputLimitError, match="output limit"):
         provider.generate(REQUEST)
 
 

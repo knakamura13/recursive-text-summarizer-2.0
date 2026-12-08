@@ -16,6 +16,7 @@ from summarizer.providers.base import (
     ProviderConnectionError,
     ProviderRateLimitError,
     ProviderRequestError,
+    OutputLimitError,
     ProviderResponseError,
     ProviderServerError,
     ProviderTimeoutError,
@@ -358,7 +359,7 @@ class OllamaProvider:
                 if request.max_output_tokens is not None
                 else "the model's output limit"
             )
-            raise ProviderResponseError(
+            raise OutputLimitError(
                 f"Ollama stopped at {limit}; the response is incomplete"
             )
         message = getattr(response, "message", None)

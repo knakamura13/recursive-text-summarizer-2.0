@@ -14,6 +14,7 @@ from summarizer.providers.base import (
     ProviderConnectionError,
     ProviderRateLimitError,
     ProviderRequestError,
+    OutputLimitError,
     ProviderResponseError,
     ProviderServerError,
     ProviderTimeoutError,
@@ -83,6 +84,16 @@ class OpenAIProvider:
             ) from error
 
         status = getattr(response, "status", None)
+        details = getattr(response, "incomplete_details", None)
+        if status == "incomplete" and getattr(details, "reason", None) == "max_output_tokens":
+            limit = (
+                f"the configured output token limit of {request.max_output_tokens}"
+                if request.max_output_tokens is not None
+                else "the model's output limit"
+            )
+            raise OutputLimitError(
+                f"OpenAI stopped at {limit}; the response is incomplete"
+            )
         if status not in (None, "completed"):
             raise ProviderResponseError(
                 f"OpenAI response status was {status}"
