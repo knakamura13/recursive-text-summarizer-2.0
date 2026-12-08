@@ -1,14 +1,15 @@
 from __future__ import annotations
 
+import functools
 import hashlib
 import json
 import re
-from collections.abc import Collection, Mapping, Sequence
+from collections.abc import Callable, Collection, Mapping, Sequence
 from dataclasses import dataclass
 
 from pydantic import ValidationError
 
-from summarizer.providers.base import GenerationRequest, ModelProvider
+from summarizer.providers.base import GenerationRequest, ModelProvider, OutputLimitError
 from summarizer.runtime.items import ObservedItem, generate_observed, tree_node_id
 from summarizer.runtime.observers import RuntimeObserver, StageName, get_observer
 from summarizer.scheduler import BoundedScheduler, ScheduledResult, ScheduledWork
@@ -298,6 +299,140 @@ def core_text(segment: SourceSegment) -> str:
     """Return only the text a segment owns, excluding any overlap context."""
     core_from, core_to = _core_bounds(segment)
     return segment.text[core_from:core_to]
+
+
+# An extraction answer lists the facts of its source, so a dense source can
+# need more output than the allowance holds, and re-asking repeats the cut. A
+# cut-off answer splits its source in two, up to this many times over: a
+# sixteenth of the original source at most.
+_MAX_OUTPUT_SPLITS = 4
+_PARAGRAPH_BREAK = re.compile(r"\n[ \t]*\n\s*")
+_SENTENCE_END = re.compile(r"(?<=[.!?])\s+")
+_SPACE = re.compile(r"\s+")
+
+
+def _split_point(text: str) -> int | None:
+    """Return where to split `text` into two parts with content.
+
+    The paragraph break nearest the middle wins, then the sentence end nearest
+    it, then the space nearest it. A paragraph break or sentence end counts only
+    within the middle half, so neither part is a sliver.
+    """
+    middle = len(text) // 2
+    for pattern, central in ((_PARAGRAPH_BREAK, True), (_SENTENCE_END, True), (_SPACE, False)):
+        cuts = [
+            match.end()
+            for match in pattern.finditer(text)
+            if text[: match.start()].strip()
+            and text[match.end() :].strip()
+            and (not central or len(text) // 4 <= match.end() <= 3 * len(text) // 4)
+        ]
+        if cuts:
+            return min(cuts, key=lambda cut: abs(cut - middle))
+    return None
+
+
+def split_segment(segment: SourceSegment) -> tuple[SourceSegment, SourceSegment] | None:
+    """Split a segment's core into two parts that keep its identifier.
+
+    Each part is a region of the source, so quotes from it still lie inside the
+    segment. Overlap context is dropped. Returns None for a core with no place
+    to split.
+    """
+    core = core_text(segment)
+    cut = _split_point(core)
+    if cut is None:
+        return None
+    kind = (
+        BoundaryKind.PARAGRAPH
+        if segment.boundary_kind is BoundaryKind.DOCUMENT
+        else segment.boundary_kind
+    )
+
+    def part(low: int, high: int) -> SourceSegment:
+        tokens = max(1, round(segment.core_token_count * (high - low) / len(core)))
+        return SourceSegment(
+            segment_id=segment.segment_id,
+            source_id=segment.source_id,
+            order=segment.order,
+            text=core[low:high],
+            core_start=segment.core_start + low,
+            core_end=segment.core_start + high,
+            context_start=segment.core_start + low,
+            context_end=segment.core_start + high,
+            core_token_count=tokens,
+            token_count=tokens,
+            leading_overlap_tokens=0,
+            trailing_overlap_tokens=0,
+            boundary_kind=kind,
+        )
+
+    return part(0, cut), part(cut, len(core))
+
+
+def combine_split_nodes(nodes: Sequence[SummaryNode]) -> SummaryNode:
+    """Join the leaf records for the parts of one split segment, in source order."""
+    return SummaryNode(
+        summary=" ".join(node.summary.strip() for node in nodes),
+        content_units=tuple(unit for node in nodes for unit in node.content_units),
+        entities=tuple(dict.fromkeys(entity for node in nodes for entity in node.entities)),
+        qualifications=tuple(item for node in nodes for item in node.qualifications),
+        contradictions=tuple(item for node in nodes for item in node.contradictions),
+        quotations=tuple(item for node in nodes for item in node.quotations)[
+            :MAX_QUOTATIONS_PER_NODE
+        ],
+        provenance=nodes[0].provenance,
+        level=0,
+    )
+
+
+def extract_leaf(
+    segment: SourceSegment,
+    build_request: Callable[[SourceSegment], GenerationRequest],
+    item: ObservedItem,
+    provider: ModelProvider,
+    observer: RuntimeObserver,
+    *,
+    splits_left: int = _MAX_OUTPUT_SPLITS,
+) -> SummaryNode:
+    """Extract one segment's leaf record, splitting its source on a cut-off answer.
+
+    An answer that stops at the output limit is not re-asked. The segment is
+    split in two, each part is extracted the same way, and the records are
+    joined. A segment that cannot be split again is re-asked like any invalid
+    answer, and fails its item once the re-asks are spent.
+    """
+    parts = split_segment(segment) if splits_left > 0 else None
+    try:
+        return generate_observed(
+            item,
+            provider,
+            build_request(segment),
+            lambda result: parse_leaf_summary(result.text, segment=segment),
+            observer=observer,
+            unretried=(OutputLimitError,) if parts is not None else (),
+        )
+    except OutputLimitError:
+        assert parts is not None
+        observer.emit_item(
+            item.event(
+                "retrying",
+                message="the answer reached the output limit, so its source is split in two",
+            )
+        )
+        return combine_split_nodes(
+            [
+                extract_leaf(
+                    part,
+                    build_request,
+                    item,
+                    provider,
+                    observer,
+                    splits_left=splits_left - 1,
+                )
+                for part in parts
+            ]
+        )
 
 
 def build_leaf_request(
@@ -605,8 +740,12 @@ class _PreparedLeaf:
     """One segment's frozen request and the tree identity it reports under."""
 
     segment: SourceSegment
-    request: GenerationRequest
+    build_request: Callable[[SourceSegment], GenerationRequest]
     item: ObservedItem
+
+    @property
+    def request(self) -> GenerationRequest:
+        return self.build_request(self.segment)
 
     @property
     def work_id(self) -> str:
@@ -638,12 +777,8 @@ class _PreparedLeaf:
     def generate(
         self, provider: ModelProvider, observer: RuntimeObserver
     ) -> SummaryNode:
-        return generate_observed(
-            self.item,
-            provider,
-            self.request,
-            lambda result: parse_leaf_summary(result.text, segment=self.segment),
-            observer=observer,
+        return extract_leaf(
+            self.segment, self.build_request, self.item, provider, observer
         )
 
 
@@ -684,8 +819,8 @@ def summarize_segments(
     leaves = tuple(
         _PreparedLeaf(
             segment=segment,
-            request=build_leaf_request(
-                segment,
+            build_request=functools.partial(
+                build_leaf_request,
                 model=model,
                 timeout_seconds=timeout_seconds,
                 max_output_tokens=max_output_tokens,

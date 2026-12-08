@@ -460,6 +460,18 @@ def editorial_output_allowance(target_words: int, config: StrategyConfig) -> int
     )
 
 
+# An extraction answer lists the facts of its source, so it grows with the
+# source. Traced llama.cpp runs wrote up to 0.88 output tokens per source
+# token, and one answer was cut off above 0.92. A source of at most 0.8 of the
+# output allowance leaves room for that.
+_EXTRACTION_SOURCE_SHARE_OF_OUTPUT = 0.8
+
+
+def extraction_source_limit(output_allowance: int) -> int:
+    """Return the most source tokens one extraction request may carry."""
+    return max(1, int(output_allowance * _EXTRACTION_SOURCE_SHARE_OF_OUTPUT))
+
+
 @dataclass(frozen=True)
 class RequestLimits:
     """The run-wide terms every stage plans its request budget from."""
@@ -582,8 +594,9 @@ def select_strategy(
         config=config,
     )
     capacity = budget.input_capacity
+    extraction_limit = extraction_source_limit(budget.output_allowance_tokens)
     document_tokens = counter.count(document.text)
-    fits = document_tokens <= capacity
+    fits = document_tokens <= min(capacity, extraction_limit)
 
     capped = (
         config.max_direct_tokens is not None
@@ -600,6 +613,8 @@ def select_strategy(
         assumed=window.assumed,
         document_tokens=document_tokens,
         capacity=capacity,
+        extraction_limit=extraction_limit,
+        output_allowance=budget.output_allowance_tokens,
     )
 
     return BudgetReport(
@@ -627,6 +642,8 @@ def _decide(
     assumed: bool,
     document_tokens: int,
     capacity: int,
+    extraction_limit: int,
+    output_allowance: int,
 ) -> tuple[StrategyName, str]:
     if config.strategy == "direct":
         return "direct", (
@@ -636,10 +653,16 @@ def _decide(
     if config.strategy == "hierarchical":
         return "hierarchical", "hierarchical was requested explicitly"
 
-    if not fits:
+    if document_tokens > capacity:
         return "hierarchical", (
             f"{document_tokens} tokens exceed a usable input capacity of "
             f"{capacity}"
+        )
+    if not fits:
+        return "hierarchical", (
+            f"{document_tokens} tokens exceed the {extraction_limit} source "
+            f"tokens one extraction answer can cover within an output "
+            f"allowance of {output_allowance}"
         )
     if assumed:
         return "hierarchical", (

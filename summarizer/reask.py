@@ -109,6 +109,7 @@ def generate_validated(
     *,
     on_retry: Callable[[int, str], None] | None = None,
     reask_attempts: int = DEFAULT_REASK_ATTEMPTS,
+    unretried: tuple[type[ProviderResponseError], ...] = (),
 ) -> _Parsed:
     """Generate and parse one structured result, re-asking while it is invalid.
 
@@ -119,7 +120,8 @@ def generate_validated(
     is re-asked up to `reask_attempts` times, with `on_retry(attempt, reason)`
     called before each re-ask (`attempt` counts re-asks from 1). The last
     error is re-raised unchanged once the re-asks are spent. Any other
-    exception, including one raised by `on_retry`, propagates immediately.
+    exception, including one raised by `on_retry`, propagates immediately, as
+    does a provider error of a type in `unretried`.
     """
     if (
         isinstance(reask_attempts, bool)
@@ -133,7 +135,7 @@ def generate_validated(
         try:
             result = provider.generate(current)
         except ProviderResponseError as error:
-            if reasks >= reask_attempts:
+            if isinstance(error, unretried) or reasks >= reask_attempts:
                 raise
             reason = rejection_reason(error)
         else:

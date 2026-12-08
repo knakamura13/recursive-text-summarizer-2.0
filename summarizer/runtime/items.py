@@ -10,6 +10,7 @@ from summarizer.providers.base import (
     GenerationRequest,
     GenerationResult,
     ModelProvider,
+    ProviderResponseError,
 )
 from summarizer.reask import (
     DEFAULT_REASK_ATTEMPTS,
@@ -87,6 +88,7 @@ def generate_observed(
     *,
     observer: RuntimeObserver,
     reask_attempts: int = DEFAULT_REASK_ATTEMPTS,
+    unretried: tuple[type[ProviderResponseError], ...] = (),
 ) -> _Parsed:
     """Make one item's model call, reporting it and re-asking invalid output.
 
@@ -94,7 +96,9 @@ def generate_observed(
     stop requested in the meantime raises `PipelineStopped` instead of making
     another call or reporting the item failed. When every re-ask is rejected,
     emits `failed` and raises `ItemFailedError` naming the item, chained to the
-    last validation error.
+    last validation error. A provider error of a type in `unretried`
+    propagates unchanged, without a re-ask or a `failed` event, so the caller
+    can handle it.
     """
     observer.emit_item(item.event("active"))
 
@@ -109,7 +113,10 @@ def generate_observed(
             parse,
             on_retry=on_retry,
             reask_attempts=reask_attempts,
+            unretried=unretried,
         )
+    except unretried:
+        raise
     except INVALID_OUTPUT_ERRORS as error:
         observer.raise_if_stopped(f"after {item.work_id} was rejected")
         reason = rejection_reason(error)

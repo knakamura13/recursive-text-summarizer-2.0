@@ -5,7 +5,7 @@ import pytest
 from tiktoken.core import Encoding
 
 import summarizer.pipeline as pipeline
-from summarizer.budget import select_strategy
+from summarizer.budget import extraction_source_limit, select_strategy
 from summarizer.config import AppConfig, StrategyConfig
 from summarizer.ingestion import ingest_text
 from summarizer.budget import measure_request_tokens
@@ -95,7 +95,7 @@ def test_direct_pipeline_runs_a_final_call_and_keeps_default_output_plain(tmp_pa
         provider,
         CharacterCounter(),
         app=app(),
-        strategy=StrategyConfig(context_window=100_000, max_output_tokens=1, safety_margin_tokens=0, safety_margin_fraction=0),
+        strategy=StrategyConfig(context_window=100_000, max_output_tokens=1_000, safety_margin_tokens=0, safety_margin_fraction=0),
         config=PipelineConfig(target_words=40, audit_path=tmp_path / "audit.json"),
     )
 
@@ -215,6 +215,48 @@ def test_ollama_merge_uses_request_budget_not_leaf_capacity() -> None:
     assert merge_costs
     assert max(merge_costs) > result.strategy.usable_input_capacity
     assert max(merge_costs) <= base_request_budget
+
+def test_default_leaf_segments_leave_room_for_their_extraction_answer() -> None:
+    """A quarter of a 32k window is a source too long for a 1,000-token answer."""
+    counter = CharacterCounter()
+    app_config = AppConfig(model="gpt-4", timeout_seconds=30)
+    strategy = StrategyConfig(context_window=32_768, max_output_tokens=1_000)
+    report = select_strategy(
+        ingest_text("a" * 40_000),
+        counter,
+        provider=app_config.provider,
+        model=app_config.model,
+        config=strategy,
+    )
+
+    segmentation = pipeline.leaf_segmentation(
+        report, counter, app=app_config, strategy=strategy, requested=None
+    )
+
+    assert report.usable_input_capacity // 4 > extraction_source_limit(1_000)
+    assert segmentation.max_tokens == extraction_source_limit(1_000)
+
+
+def test_requested_leaf_segments_keep_their_size() -> None:
+    counter = CharacterCounter()
+    app_config = AppConfig(model="gpt-4", timeout_seconds=30)
+    strategy = StrategyConfig(context_window=32_768, max_output_tokens=1_000)
+    report = select_strategy(
+        ingest_text("a" * 40_000),
+        counter,
+        provider=app_config.provider,
+        model=app_config.model,
+        config=strategy,
+    )
+    requested = SegmentationConfig(max_tokens=5_000)
+
+    assert (
+        pipeline.leaf_segmentation(
+            report, counter, app=app_config, strategy=strategy, requested=requested
+        )
+        is requested
+    )
+
 
 def test_default_pipeline_merges_full_capacity_segments_with_a_real_tokenizer() -> None:
     encoding = Encoding(

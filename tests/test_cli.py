@@ -233,11 +233,13 @@ def test_main_uses_discovered_ollama_context_for_budget_and_requests(
             return 32_768
 
     monkeypatch.chdir(tmp_path)
-    (tmp_path / "input.txt").write_text("source " * 1_500, encoding="utf-8")
+    (tmp_path / "input.txt").write_text("source " * 1_200, encoding="utf-8")
     provider = ContextProvider()
 
     exit_code = main(
-        ["--provider", "ollama", "--model", "local-model"],
+        # An allowance that an assumed 8k window could not hold, and that lets
+        # one extraction answer cover the whole source.
+        ["--provider", "ollama", "--model", "local-model", "--max-output-tokens", "12288"],
         provider_factory=lambda _config: provider,
         counter_factory=counter_factory,
     )

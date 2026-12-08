@@ -24,6 +24,7 @@ from summarizer.providers.base import (
     ProviderConnectionError,
     ProviderRateLimitError,
     ProviderRequestError,
+    OutputLimitError,
     ProviderResponseError,
     ProviderServerError,
     ProviderTimeoutError,
@@ -288,7 +289,7 @@ def test_an_unsafe_generation_id_is_not_recorded() -> None:
 @pytest.mark.parametrize(
     ("finish_reason", "expected", "match"),
     [
-        ("length", ProviderResponseError, "output token limit"),
+        ("length", OutputLimitError, "output token limit"),
         ("content_filter", ProviderResponseError, "content_filter"),
         ("tool_calls", ProviderResponseError, "tool_calls"),
         ("error", ProviderServerError, "upstream"),

@@ -9,10 +9,20 @@ from summarizer.merge import (
     MERGE_PROMPT_VERSION,
     MERGE_SCHEMA_NAME,
     build_merge_request,
+    measure_merge_overhead,
     parse_merged_summary,
     serialize_child,
 )
 from summarizer.summaries import MAX_QUOTATIONS_PER_NODE, MAX_QUOTE_CHARS, SummaryNode
+
+
+class CharacterCounter:
+    identity = "test:characters"
+    exact = True
+    monotonic = True
+
+    def count(self, text: str) -> int:
+        return len(text)
 
 LEGAL = {
     "S000001": "The archive moved in March.",
@@ -57,6 +67,7 @@ def request_for(
         SourcePassage("S000001", LEGAL["S000001"]),
         SourcePassage("S000002", LEGAL["S000002"]),
     ),
+    max_output_tokens: int | None = None,
 ):
     return build_merge_request(
         children or (child(),),
@@ -65,6 +76,7 @@ def request_for(
         source_id="a" * 64,
         model="m",
         timeout_seconds=30,
+        max_output_tokens=max_output_tokens,
     )
 
 
@@ -128,6 +140,33 @@ def test_instructions_state_the_quotation_limits() -> None:
 
     assert str(MAX_QUOTATIONS_PER_NODE) in request.instructions
     assert str(MAX_QUOTE_CHARS) in request.instructions
+
+
+@pytest.mark.parametrize(
+    ("output_allowance", "words"), [(4_096, 1_024), (8_192, 2_048)]
+)
+def test_instructions_limit_the_answer_to_a_share_of_its_output_allowance(
+    output_allowance: int, words: int
+) -> None:
+    """Without a limit the merge copies its children into the answer nearly
+    whole, and children larger than the allowance stop at the output limit."""
+    instructions = request_for(max_output_tokens=output_allowance).instructions
+
+    assert f"Keep the whole answer under {words} words" in instructions
+    assert "condense them" in instructions
+
+
+def test_a_merge_without_an_output_limit_states_no_length() -> None:
+    assert "whole answer under" not in request_for().instructions
+
+
+def test_measured_overhead_covers_the_length_rule() -> None:
+    counter = CharacterCounter()
+    measured = measure_merge_overhead(counter, level=1).instructions
+    request = request_for(max_output_tokens=100_000)
+
+    assert "whole answer under 25000 words" in request.instructions
+    assert measured >= counter.count(request.instructions)
 
 
 def test_a_merge_requires_authoritative_source_passages() -> None:
@@ -388,4 +427,4 @@ def test_prompt_version_is_bound_into_the_fences() -> None:
     finally:
         merge.MERGE_PROMPT_VERSION = original
 
-    assert MERGE_PROMPT_VERSION == "merge-prompt/7"
+    assert MERGE_PROMPT_VERSION == "merge-prompt/8"

@@ -21,7 +21,7 @@ class OpenRouterShapedProvider(PipelineProvider):
 def _strategy() -> StrategyConfig:
     return StrategyConfig(
         context_window=100_000,
-        max_output_tokens=1,
+        max_output_tokens=10_000,
         safety_margin_tokens=0,
         safety_margin_fraction=0,
     )

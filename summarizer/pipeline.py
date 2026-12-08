@@ -13,6 +13,7 @@ from summarizer.budget import (
     BudgetError,
     BudgetReport,
     RequestLimits,
+    extraction_source_limit,
     measure_overhead,
     plan_request,
     resolve_context_window,
@@ -237,12 +238,18 @@ def leaf_segmentation(
     """Return the segmentation a hierarchical run gives its leaves.
 
     Unless one is requested, each segment may take a quarter of the usable
-    input capacity. Either way it must fit a leaf request once overlap context
-    is measured, or `BudgetError` is raised before any segment is produced.
+    input capacity, and no more source than one extraction answer can cover
+    within the output allowance. Either way it must fit a leaf request once
+    overlap context is measured, or `BudgetError` is raised before any segment
+    is produced.
     """
     segmentation = requested or SegmentationConfig(
         max_tokens=max(
-            1, report.usable_input_capacity // _DEFAULT_SEGMENT_CAPACITY_DIVISOR
+            1,
+            min(
+                report.usable_input_capacity // _DEFAULT_SEGMENT_CAPACITY_DIVISOR,
+                extraction_source_limit(report.reserved_output_tokens),
+            ),
         )
     )
     if segmentation.max_tokens > _hierarchical_capacity(
