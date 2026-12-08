@@ -45,6 +45,18 @@ _MAX_RENDER_PIXELS = 40_000_000
 
 SPARSE_PAGE_CHARS = 1_000
 
+# pypdf writes a glyph with no Unicode mapping as its name, such as "/g1".
+# Figures drawn in such a font come out as long runs of these names (8.6% of
+# the characters of one measured textbook chapter). A line made only of glyph
+# names goes, and so does a run of two or more inside a line.
+_GLYPH_NAME_LINE = re.compile(r"^[ \t]*(?:/g\d+[ \t]*)+(?:\n|$)", re.MULTILINE)
+_GLYPH_NAME_RUN = re.compile(r"(?:/g\d+){2,}")
+
+
+def without_glyph_names(text: str) -> str:
+    """`text` without the glyph names pypdf writes for unmapped figure glyphs."""
+    return _GLYPH_NAME_RUN.sub("", _GLYPH_NAME_LINE.sub("", text))
+
 
 def _visible_chars(text: str) -> int:
     return len(text) - sum(text.count(space) for space in (" ", "\n", "\t"))
@@ -578,7 +590,7 @@ def extract_pdf(path: Path, progress: ProgressCallback, tesseract: Tesseract | N
         except Exception:  # A damaged page must not fail the whole Import.
             raw = ""
             unreadable.append(number)
-        layer.append(clean_text(raw))
+        layer.append(clean_text(without_glyph_names(raw)))
         progress("extracting", number, page_count, unit="pages")
 
     candidates = sparse_pages(layer)

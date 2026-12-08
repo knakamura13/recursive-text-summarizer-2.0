@@ -314,6 +314,53 @@ def test_a_quote_differing_by_any_other_character_is_still_rejected(quote) -> No
         _one_claim_findings([quote], _PASSAGE)
 
 
+# A PDF text layer spells "fi" and "ff" as ligatures and splits words with a
+# hyphen at line ends. A model copying the quote writes the plain word.
+_PDF_PASSAGE = (
+    "We avoid reﬁtting the model.\nThe bias-\nvariance trade-oﬀ de-\n"
+    "pends on k. Its cost is ½ of that."
+)
+
+
+@pytest.mark.parametrize(
+    ("quote", "recorded"),
+    (
+        ("We avoid refitting the model.", "We avoid reﬁtting the model."),
+        ("The bias-variance trade-off", "The bias-\nvariance trade-oﬀ"),
+        ("trade-off depends on k.", "trade-oﬀ de-\npends on k."),
+        ("trade-off de- pends on k.", "trade-oﬀ de-\npends on k."),
+        (
+            "The bias-variance trade-off depends on k.",
+            "The bias-\nvariance trade-oﬀ de-\npends on k.",
+        ),
+    ),
+)
+def test_a_quote_differing_only_by_ligatures_or_line_end_hyphens_is_recorded_as_the_source_text(
+    quote, recorded
+) -> None:
+    findings = _one_claim_findings([quote], _PDF_PASSAGE)
+
+    assert findings[0].verdict is ClaimVerdict.SUPPORTED
+    assert findings[0].exact_quotes == (recorded,)
+
+
+@pytest.mark.parametrize(
+    "quote",
+    (
+        "We avoid fitting the model.",
+        "trade-off de pends on k.",
+        "trade-off de-pends on-k.",
+        "We avoid re-fitting the model.",
+        "We avoid ref",
+        "Its cost is 1/2 of that",
+        "or 102 units.",
+    ),
+)
+def test_folding_does_not_accept_a_changed_word_half_a_ligature_or_a_superscript_digit(quote) -> None:
+    with pytest.raises(VerificationResponseError, match="quote not in evidence"):
+        _one_claim_findings([quote], _PDF_PASSAGE)
+
+
 def test_two_quotes_of_the_same_source_text_count_once() -> None:
     findings = _one_claim_findings(
         ['it didn\'t bend.', "it didn\u2019t\n\nbend."], _PASSAGE
