@@ -110,6 +110,17 @@ _NOTICE_TEXT: dict[str, tuple[Literal["info", "warning", "error"], str]] = {
         "The written draft could not be verified, so this summary was assembled from "
         "individually verified content units.",
     ),
+    "editorial_draft_over_allowance": (
+        "warning",
+        "The text compressed from the source was still too long for the final "
+        "writing step, so the shorter first summary was written instead.",
+    ),
+    "source_compression_stalled": (
+        "warning",
+        "The first summary was shorter than the target, and condensing the "
+        "source did not get closer to it, so the shorter first summary was "
+        "written instead.",
+    ),
     "verified_content_unit_fallback_failed": (
         "error",
         "Neither the written draft nor the verified content units produced a summary "

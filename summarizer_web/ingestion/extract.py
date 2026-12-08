@@ -21,7 +21,7 @@ from dataclasses import dataclass
 from functools import cached_property
 from pathlib import Path
 
-from summarizer.ingestion import ingest_text
+from summarizer.ingestion import ingest_text, page_marker
 from summarizer.segmentation import detect_markdown_headings
 from summarizer_web.config import EXTRACTION_VERSION
 from summarizer_web.ingestion.common import (
@@ -56,10 +56,6 @@ _EMPTY_MESSAGES: dict[str, str] = {
 }
 _PREVIEW_CHARS = 800
 _WORD_COUNT_CHUNK = 1 << 20
-
-
-def page_marker(number: int) -> str:
-    return f"--- Page {number} ---"
 
 
 @dataclass(frozen=True)

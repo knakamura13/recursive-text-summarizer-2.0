@@ -29,6 +29,21 @@ class CharacterCounter:
         return len(text)
 
 
+def unchanged_rewrite(request) -> dict[str, object]:
+    """A rewrite answer that returns each span as it was, as a model may."""
+    return {
+        "repairs": [
+            {
+                "span_id": item["span_id"],
+                "original_hash": item["original_hash"],
+                "action": "replace",
+                "replacement": item["span_text"],
+            }
+            for item in json.loads(request.input_text.splitlines()[1])["rewrites"]
+        ]
+    }
+
+
 def keyword_of(text: str) -> str | None:
     return next((word for word in KEYWORDS if word in text), None)
 
@@ -81,6 +96,8 @@ class SectionProvider:
             }
         elif operation.startswith("verification-classify:"):
             payload = self._classify(request)
+        elif operation.startswith("verification-rewrite:"):
+            payload = unchanged_rewrite(request)
         else:  # pragma: no cover - makes unexpected calls visible
             raise AssertionError(f"unexpected operation {operation}")
         return GenerationResult(json.dumps(payload), "fake", request.model, 1, 1, "stop")
@@ -520,3 +537,21 @@ def test_mode_off_has_no_section_publications_and_no_section_work() -> None:
     off, provider = run(sections=False)
     assert off.section_publications == {}
     assert not [r for r in provider.requests if (r.operation_id or "").startswith("Q")]
+
+
+def test_a_sections_drafting_warning_reaches_the_audit(monkeypatch, tmp_path) -> None:
+    from summarizer import finalization
+
+    real = finalization._draft_and_verify
+
+    def written_from_the_shorter_root(*args, **kwargs):
+        # As when a section's compressed text was too long for its editorial
+        # and the editorial was written from the shorter root instead.
+        return replace(real(*args, **kwargs), warnings=("editorial_draft_over_allowance",))
+
+    monkeypatch.setattr(finalization, "_draft_and_verify", written_from_the_shorter_root)
+    audit_path = tmp_path / "audit.json"
+    run(audit_path=audit_path)
+
+    warnings = json.loads(audit_path.read_text(encoding="utf-8"))["warnings"]
+    assert warnings.count("editorial_draft_over_allowance") == 1

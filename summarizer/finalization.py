@@ -1,5 +1,17 @@
 """Compose the final summary: editorial writing, verified publication, and audit.
 
+With verification enabled, an editorial draft more than 10% above its target
+is first lightly trimmed (work ids `TC..`), and the trimmed text is what gets
+verified. A draft that cannot be shortened without losing facts is verified
+at its longer length. If the compressed source is too long for the editorial
+request but the root summary fits, the editorial is written from the root
+summary (warning `editorial_draft_over_allowance`). When the root is under the
+band's floor and compressing the whole source ends further from the target
+than the root, the root is kept (warning `source_compression_stalled`).
+During verification, a sentence the verifier finds insufficiently supported
+is rewritten once from its retrieved evidence (within `max_repair_passes`)
+and verified again before it can be dropped.
+
 With verification enabled, exactly one of two verified texts is published:
 
 1. `editorial`: the editorial draft passes verification, repairs included.
@@ -45,6 +57,7 @@ from summarizer.audit import (
     AuditHeading,
     AuditPublication,
     AuditPublishedSentence,
+    AuditRemovedClaim,
     AuditRemovedSentence,
     AuditSection,
     AuditSectionCitation,
@@ -68,7 +81,7 @@ from summarizer.checkpoint import (
     PublicationState,
     RunManifest,
 )
-from summarizer.budget import RequestLimits
+from summarizer.budget import BudgetFailure, RequestBudgetError, RequestLimits
 from summarizer.compression import (
     compress_to_target,
     overlapping_numbered_source_sentences,
@@ -118,6 +131,7 @@ from summarizer.verification import (
     ClaimAssessment,
     DraftSpan,
     ClaimVerdict,
+    EvidenceSelection,
     SourceLexicalIndex,
     VerificationConfig,
     VerificationPassResult,
@@ -141,6 +155,9 @@ _PARAGRAPH_BREAK = re.compile(r"\n[ \t]*\n(?:[ \t]*\n)*")
 # Work the finalization stage plans for itself: compression passes, the
 # editorial call and verification.
 _FINALIZATION_WORK_ID = re.compile(r"C\d{2}K\d{6}|editorial-final|V\d+")
+# Scopes the light-trim passes over the root's editorial draft apart from the
+# pre-editorial compression passes (`TC01K000001` beside `C01K000001`).
+_ROOT_TRIM_PREFIX = "T"
 _PUBLISHABLE_VERDICTS = frozenset(
     {ClaimVerdict.SUPPORTED, ClaimVerdict.NOT_MEANINGFULLY_VERIFIABLE}
 )
@@ -727,7 +744,15 @@ def _prepare_root_for_editorial(
     limits: RequestLimits | None = None,
     reserve_work: Callable[[tuple[str, ...]], None] | None = None,
     work_prefix: str = "",
-) -> tuple[SummaryNode, tuple[GenerationResult, ...]]:
+) -> tuple[SummaryNode, tuple[GenerationResult, ...], tuple[str, ...]]:
+    """Compress the root, or the whole source when the root is under the band's floor.
+
+    Returns the record the editorial is written from, every compression
+    request's result, and warning codes. A compressor can stop shortening the
+    whole source far above the target. When the result ends further from the
+    target than the root it replaces, the root is kept and the warning
+    `source_compression_stalled` says so.
+    """
     source_text = _compression_source_text(
         root,
         target_words=target_words,
@@ -735,7 +760,7 @@ def _prepare_root_for_editorial(
         segments=segments,
     )
     if source_text is None:
-        return root, ()
+        return root, (), ()
     coordinator = getattr(provider, "cache_coordinator", None)
     if coordinator is not None and not isinstance(coordinator, CacheCoordinator):
         raise TypeError("cache_coordinator must be a CacheCoordinator")
@@ -753,8 +778,17 @@ def _prepare_root_for_editorial(
         reserve_work=reserve_work,
         work_prefix=work_prefix,
         owned_ids=owned_segment_ids(root),
+        # Compressing the whole source only helps if it ends closer to the
+        # target than the root under the floor, so under 2 x target - root.
+        abandon_above=(
+            2 * target_words - word_count(root.summary) if source_text != root.summary else None
+        ),
     )
-    return root.model_copy(update={"summary": compressed.text}), compressed.generations
+    if source_text != root.summary:
+        root_distance = abs(word_count(root.summary) - target_words)
+        if abs(word_count(compressed.text) - target_words) >= root_distance:
+            return root, compressed.generations, ("source_compression_stalled",)
+    return root.model_copy(update={"summary": compressed.text}), compressed.generations, ()
 
 
 def _verified_content_unit_draft(
@@ -1019,19 +1053,49 @@ def _sentence_failure(
     return worst.value, reason
 
 
+def _removed_claims(
+    claims: Sequence[Claim],
+    assessments: Mapping[str, ClaimAssessment],
+    selections: Mapping[str, EvidenceSelection],
+) -> tuple[AuditRemovedClaim, ...]:
+    """Why each assessed claim of a failing sentence has the verdict it has."""
+    records: list[AuditRemovedClaim] = []
+    for claim in claims:
+        assessment = assessments.get(claim.claim_id)
+        selection = selections.get(claim.claim_id)
+        if assessment is None or selection is None:
+            continue
+        records.append(
+            AuditRemovedClaim(
+                claim_id=claim.claim_id,
+                verdict=assessment.verdict.value,
+                verifier_verdicts=tuple(
+                    verdict.value for verdict in assessment.verifier_verdicts
+                ),
+                downgrades=assessment.downgrades,
+                evidence_ids=selection.selected_ids,
+                retrieval_complete=selection.retrieval_complete,
+            )
+        )
+    return tuple(records)
+
+
 class _SentenceLedger:
     """Every sentence verification saw, with the latest reason it failed."""
 
     def __init__(self) -> None:
         self._seen: dict[str, None] = {}
-        self._failed: dict[str, tuple[str, str]] = {}
+        self._failed: dict[str, tuple[str, str, tuple[AuditRemovedClaim, ...]]] = {}
 
     def record(self, result: VerificationResult) -> None:
         for passed in result.pass_results:
-            verdicts = {
-                assessment.claim_id: assessment.verdict
-                for assessment in passed.assessments
+            assessments = {
+                assessment.claim_id: assessment for assessment in passed.assessments
             }
+            verdicts = {
+                claim_id: assessment.verdict for claim_id, assessment in assessments.items()
+            }
+            selections = {selection.claim_id: selection for selection in passed.selections}
             claims_by_span: dict[str, list[Claim]] = {}
             for claim in passed.claims:
                 claims_by_span.setdefault(claim.span_id, []).append(claim)
@@ -1042,9 +1106,13 @@ class _SentenceLedger:
                 self._seen.setdefault(text, None)
                 if passed.failed:
                     continue
-                failure = _sentence_failure(claims_by_span.get(span.span_id, ()), verdicts)
+                span_claims = claims_by_span.get(span.span_id, ())
+                failure = _sentence_failure(span_claims, verdicts)
                 if failure is not None:
-                    self._failed[text] = failure
+                    self._failed[text] = (
+                        *failure,
+                        _removed_claims(span_claims, assessments, selections),
+                    )
 
     def seen(self) -> frozenset[str]:
         return frozenset(self._seen)
@@ -1065,9 +1133,11 @@ class _SentenceLedger:
             if failure is None:
                 if text not in abandoned:
                     continue
-                failure = ("unverified", _UNVERIFIED_REASON)
-            verdict, reason = failure
-            removed.append(AuditRemovedSentence(text=text, verdict=verdict, reason=reason))
+                failure = ("unverified", _UNVERIFIED_REASON, ())
+            verdict, reason, claims = failure
+            removed.append(
+                AuditRemovedSentence(text=text, verdict=verdict, reason=reason, claims=claims)
+            )
         return tuple(removed)
 
 
@@ -1552,7 +1622,8 @@ class _Drafted:
 
     `text` is None when the draft was one unfinished sentence, so nothing is
     left to verify. `root` is the record the editorial was written from,
-    after any compression.
+    after any compression. `warnings` are audit warning codes this step
+    raised.
     """
 
     root: SummaryNode
@@ -1561,6 +1632,7 @@ class _Drafted:
     text: str | None
     passages: _EvidencePassages | None
     outcome: _VerifiedPublication | None
+    warnings: tuple[str, ...] = ()
 
 
 def _draft_and_verify(
@@ -1598,9 +1670,11 @@ def _draft_and_verify(
     detail = section.label if section is not None else None
     # Labels in the stored summary are not facts to keep or to restore.
     root = reader_summary_node(root)
+    uncompressed = root
     compression_generations: tuple[GenerationResult, ...] = ()
+    warnings: tuple[str, ...] = ()
     if source_cores is not None:
-        root, compression_generations = _prepare_root_for_editorial(
+        root, compression_generations, warnings = _prepare_root_for_editorial(
             root,
             provider,
             source_id=source_id,
@@ -1628,9 +1702,9 @@ def _draft_and_verify(
             )
         )
     observer.emit(StageEvent(StageName.WRITING, "active", detail=detail))
-    editorial = write_editorial(
-        root,
-        provider,
+    write = partial(
+        write_editorial,
+        provider=provider,
         source_id=source_id,
         model=model,
         timeout_seconds=timeout_seconds,
@@ -1639,6 +1713,23 @@ def _draft_and_verify(
         observer=observer,
         section=scope,
     )
+    try:
+        editorial = write(root)
+    except RequestBudgetError as error:
+        # A root under the band's floor is rebuilt by compressing the whole
+        # source, and a compressor that stops shortening can leave that text
+        # longer than the editorial can rewrite. The refusal comes before any
+        # call, so the editorial is written from the shorter root it replaced
+        # instead, and the run publishes a verified summary below the band
+        # rather than none.
+        if (
+            error.failure is not BudgetFailure.OUTPUT_CANNOT_HOLD_DRAFT
+            or word_count(uncompressed.summary) >= word_count(root.summary)
+        ):
+            raise
+        root = uncompressed
+        warnings = (*warnings, "editorial_draft_over_allowance")
+        editorial = write(root)
     observer.emit(StageEvent(StageName.WRITING, "completed", detail=detail))
     # The cut-off ending is taken from the model's own draft, before literal
     # restoration appends source sentences that could hide where it stopped.
@@ -1648,7 +1739,7 @@ def _draft_and_verify(
         else (editorial.text, None)
     )
     if not editorial_text:
-        return _Drafted(root, editorial, compression_generations, None, None, None)
+        return _Drafted(root, editorial, compression_generations, None, None, None, warnings)
     final_text = retain_sentences_with_missing_literals(
         root.summary,
         editorial_text,
@@ -1667,14 +1758,34 @@ def _draft_and_verify(
                 verification=verification,
                 request_limits=request_limits,
                 reserve_work=reserve_work,
-                section=section,
+                work_prefix=section.trim_prefix,
                 owned_ids=owned_segment_ids(root),
             )
             compression_generations = (*compression_generations, *trim_generations)
             final_text = trimmed if trimmed is not None else final_text
-        return _Drafted(root, editorial, compression_generations, final_text, None, None)
+        return _Drafted(root, editorial, compression_generations, final_text, None, None, warnings)
     if source_cores is None:
         raise ValueError("enabled verification requires root-provenance source cores")
+    if section is None:
+        # An editorial that grew past the band is lightly trimmed before it is
+        # verified, so verification checks text near the target rather than
+        # dropping most of an over-long draft. A text that cannot be shortened
+        # without dropping facts is verified at its own length.
+        trimmed, trim_generations = _trim_prose(
+            final_text,
+            provider,
+            source_id=source_id,
+            model=model,
+            timeout_seconds=timeout_seconds,
+            target_words=target_words,
+            verification=verification,
+            request_limits=request_limits,
+            reserve_work=reserve_work,
+            work_prefix=_ROOT_TRIM_PREFIX,
+            owned_ids=owned_segment_ids(root),
+        )
+        compression_generations = (*compression_generations, *trim_generations)
+        final_text = trimmed if trimmed is not None else final_text
     runtime = _verification_runtime(
         provider=provider,
         counter=counter,
@@ -1721,7 +1832,7 @@ def _draft_and_verify(
             verification=verification,
             request_limits=request_limits,
             reserve_work=reserve_work,
-            section=section,
+            work_prefix=section.trim_prefix,
             owned_ids=owned_segment_ids(root),
         )
         compression_generations = (*compression_generations, *trim_generations)
@@ -1760,7 +1871,9 @@ def _draft_and_verify(
                     removed=outcome.removed,
                     substitutions=outcome.substitutions,
                 )
-    return _Drafted(root, editorial, compression_generations, final_text, passages, outcome)
+    return _Drafted(
+        root, editorial, compression_generations, final_text, passages, outcome, warnings
+    )
 
 
 def _trim_prose(
@@ -1774,10 +1887,10 @@ def _trim_prose(
     verification: VerificationConfig,
     request_limits: RequestLimits | None,
     reserve_work: Callable[[tuple[str, ...]], None] | None,
-    section: _SectionStep,
+    work_prefix: str,
     owned_ids: Collection[str] = (),
 ) -> tuple[str | None, tuple[GenerationResult, ...]]:
-    """Lightly trim a section's prose when it is above its target band.
+    """Lightly trim prose when it is above its target band.
 
     This is the pre-editorial compression loop (`compress_to_target`) run on the
     prose itself: light passes repeat until the prose is within the band. A
@@ -1785,7 +1898,8 @@ def _trim_prose(
     never dropped to reach the band, and the loop is retried until
     `SECTION_TRIM_REJECTED_PASS_LIMIT` passes in a row are discarded.
     Returns the shorter text, or None when the prose is in or below the band or
-    could not be shortened, with every request's result.
+    could not be shortened, with every request's result. `work_prefix` keeps
+    these passes' work ids apart from every other compression's.
     The caller verifies a returned text before it publishes.
     """
     if not _above_ceiling(word_count(text), target_words):
@@ -1805,7 +1919,7 @@ def _trim_prose(
         strict_names=verification.strict_names,
         limits=request_limits,
         reserve_work=reserve_work,
-        work_prefix=section.trim_prefix,
+        work_prefix=work_prefix,
         rejected_pass_limit=SECTION_TRIM_REJECTED_PASS_LIMIT,
         owned_ids=owned_ids,
     )
@@ -1855,6 +1969,8 @@ class SectionPublication:
     reason: str | None = None
     # The compression, trim and editorial requests that wrote this prose.
     generations: tuple[GenerationResult, ...] = ()
+    # Audit warning codes raised while this prose was written.
+    warnings: tuple[str, ...] = ()
 
 
 def _append_work_planner(
@@ -2064,6 +2180,7 @@ def finalize_sections(
             section=_SectionStep(SectionScope(section.id, section.heading), label),
         )
         common["segment_ids"] = tuple(segment.segment_id for segment in own_segments)
+        common["warnings"] = drafted.warnings
         common["generations"] = (
             *drafted.compression_generations,
             drafted.editorial.generation,
@@ -2380,6 +2497,10 @@ def finalize_assembled_summary(
     assembled = assemble_sections(tree, publications, outline)
     ordered = tuple(publications[node.id] for node in tree.nodes if node.id in publications)
     section_generations = tuple(item for pub in ordered for item in pub.generations)
+    # A warning raised by any section is the run's, recorded once.
+    warnings = tuple(
+        dict.fromkeys((*warnings, *(code for pub in ordered for code in pub.warnings)))
+    )
     if not assembled.sentences:
         _build_audit(
             audit_path=audit_path,
@@ -2523,7 +2644,7 @@ def _finalize_summary(
             root_node_id=root_node_id,
             citations=(),
             generations=(*generations, *compression_generations, editorial.generation),
-            warnings=tuple(warnings),
+            warnings=(*warnings, *drafted.warnings),
             failures=(*failures, "editorial_draft_unfinished"),
             verification=None,
             verification_enabled=True,
@@ -2536,7 +2657,7 @@ def _finalize_summary(
             "the editorial draft is one unfinished sentence, so nothing is left to verify"
         )
     final_text = drafted.text
-    audit_warnings = tuple(warnings)
+    audit_warnings = (*warnings, *drafted.warnings)
     audit_segments = tuple(segments)
     passages = drafted.passages
     outcome = drafted.outcome

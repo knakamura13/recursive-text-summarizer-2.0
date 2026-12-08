@@ -370,7 +370,8 @@ def test_failed_editorial_without_passing_sentences_stays_unpublished(tmp_path) 
             audit_path=tmp_path / "audit.json",
             counter=counter,
             source_cores={segment.segment_id: segment.text},
-            verification=VerificationConfig(enabled=True),
+            # Rewrites before dropping are covered by their own tests.
+            verification=VerificationConfig(enabled=True, max_repair_passes=0),
             verification_context_window_tokens=10_000,
         )
 
@@ -381,6 +382,9 @@ def test_failed_editorial_without_supported_units_stays_unpublished(tmp_path) ->
             self.requests.append(request)
             if request.operation_id == "editorial-final":
                 payload = {"text": "Unsupported. Also unsupported."}
+            elif request.operation_id.startswith("compression:"):
+                # The draft cannot be shortened, so it is verified as written.
+                payload = {"text": request.input_text.splitlines()[1]}
             elif request.operation_id.startswith("verification-decompose:"):
                 spans = json.loads(request.input_text.splitlines()[1])
                 payload = {"spans": [{"span_id": span["span_id"], "anchors": []} for span in spans]}
@@ -417,7 +421,7 @@ def test_failed_editorial_without_supported_units_stays_unpublished(tmp_path) ->
             audit_path=audit_path,
             counter=counter,
             source_cores={segment.segment_id: segment.text},
-            verification=VerificationConfig(enabled=True),
+            verification=VerificationConfig(enabled=True, max_repair_passes=0),
             verification_context_window_tokens=10_000,
         )
 
@@ -958,13 +962,19 @@ def _draft_span(span_id: str, ordinal: int, text: str, start: int) -> DraftSpan:
 class _ScriptedVerifier:
     """An editor that returns `draft`, and a verifier that asks `decide` per claim.
 
-    `decide(claim, request)` returns a verdict. A supported or contradicted
-    claim quotes its own sentence when the evidence contains it verbatim.
+    `decide(claim, request)` returns a verdict, or a `(verdict, quote)` pair
+    naming the quote to cite. A supported or contradicted claim otherwise
+    quotes its own sentence when the evidence contains it verbatim.
+
+    `rewrite(span_text)` answers a rewrite request for an insufficiently
+    supported sentence with its replacement text; without it the sentence is
+    rewritten as itself.
     """
 
-    def __init__(self, draft: str, decide) -> None:
+    def __init__(self, draft: str, decide, rewrite=None) -> None:
         self.draft = draft
         self.decide = decide
+        self.rewrite = rewrite or (lambda text: text)
         self.requests = []
 
     def generate(self, request):
@@ -974,18 +984,31 @@ class _ScriptedVerifier:
         elif request.operation_id.startswith("verification-decompose:"):
             spans = json.loads(request.input_text.splitlines()[1])
             payload = {"spans": [{"span_id": span["span_id"], "anchors": []} for span in spans]}
+        elif request.operation_id.startswith("verification-rewrite:"):
+            items = json.loads(request.input_text.splitlines()[1])["rewrites"]
+            payload = {"repairs": [
+                {
+                    "span_id": item["span_id"],
+                    "original_hash": item["original_hash"],
+                    "action": "replace",
+                    "replacement": self.rewrite(item["span_text"]),
+                }
+                for item in items
+            ]}
         else:
             claims = json.loads(request.input_text.splitlines()[1])["claims"]
             findings = []
             for claim in claims:
-                verdict = self.decide(claim, request)
+                decision = self.decide(claim, request)
+                verdict, chosen = decision if isinstance(decision, tuple) else (decision, None)
                 evidence = []
                 if verdict in {"supported", "contradicted"}:
                     item = claim["evidence"][0]
                     quote = claim["span_text"].strip()
                     evidence = [{
                         "segment_id": item["segment_id"],
-                        "exact_quote": quote if quote in item["text"] else item["text"],
+                        "exact_quote": chosen if chosen is not None
+                        else quote if quote in item["text"] else item["text"],
                     }]
                 findings.append(
                     {"claim_id": claim["claim_id"], "verdict": verdict, "evidence": evidence}
@@ -994,7 +1017,7 @@ class _ScriptedVerifier:
         return GenerationResult(json.dumps(payload), "fake", request.model)
 
 
-def _finalize_draft(tmp_path, *, source: str, draft: str, decide, **switches):
+def _finalize_draft(tmp_path, *, source: str, draft: str, decide, rewrite=None, **switches):
     counter = ConservativeUtf8TokenCounter()
     document = ingest_text(source)
     segment = whole_document_segment(document, counter)
@@ -1005,7 +1028,7 @@ def _finalize_draft(tmp_path, *, source: str, draft: str, decide, **switches):
         "quotations": [], "provenance": [segment.segment_id], "level": 0,
     })
     root = TreeNode("L0N0001", 0, 0, summary, (), (segment.segment_id,))
-    provider = _ScriptedVerifier(draft, decide)
+    provider = _ScriptedVerifier(draft, decide, rewrite)
     audit_path = tmp_path / "audit.json"
 
     def run():
@@ -1122,6 +1145,8 @@ def test_strict_numbers_publishes_a_source_sentence_only_after_it_is_verified(
         source=f"{_HARBOUR} {_SOURCE_SENTENCE}",
         draft=f"{_HARBOUR} {_PARAPHRASE}",
         decide=decide,
+        # Rewrites before dropping are covered by their own tests.
+        max_repair_passes=0,
         strict_numbers=True,
     )
 
@@ -1159,6 +1184,8 @@ def test_without_strict_numbers_a_rejected_numbered_sentence_is_only_dropped(
         source=f"{_HARBOUR} {_SOURCE_SENTENCE}",
         draft=f"{_HARBOUR} {_PARAPHRASE}",
         decide=decide,
+        # Rewrites before dropping are covered by their own tests.
+        max_repair_passes=0,
     )
 
     result = run()
@@ -1202,6 +1229,8 @@ def test_an_inconclusive_second_look_keeps_the_claim_rejected(tmp_path) -> None:
         source="They built a stunning 963.6 foot skyscraper beside the river.",
         draft="They built a stunning nearly 1000 foot skyscraper beside the river.",
         decide=decide,
+        # Rewrites before dropping are covered by their own tests.
+        max_repair_passes=0,
     )
 
     with pytest.raises(FinalizationVerificationError):
@@ -1223,6 +1252,8 @@ def test_a_sentence_the_source_sentence_check_rejects_does_not_publish_on_its_fi
         source=f"{_HARBOUR} {_SOURCE_SENTENCE}",
         draft=f"{_HARBOUR} {_PARAPHRASE}",
         decide=decide,
+        # Rewrites before dropping are covered by their own tests.
+        max_repair_passes=0,
         strict_numbers=True,
     )
 
@@ -1254,3 +1285,519 @@ def test_a_mixed_draft_publishes_only_complete_sentences_at_their_published_offs
     assert result.text == closing
     sentences = json.loads(audit_path.read_text(encoding="utf-8"))["publication"]["sentences"]
     assert [result.text[item["start"] : item["end"]] for item in sentences] == [closing]
+
+
+_KEPT = "The harbour opened in May."
+_UNSUPPORTED = "Fishermen celebrated with music."
+_MISQUOTED = "The ferry carried lumber across the bay."
+_OFF_TOPIC = "Gamma wolves crossed frozen northern rivers."
+
+
+def test_each_removed_sentence_records_why_its_claims_failed(tmp_path) -> None:
+    """The verifier's own verdict and each deterministic downgrade are kept per claim."""
+
+    def decide(claim, request):
+        text = claim["span_text"].strip()
+        if text == _KEPT:
+            return "supported"
+        if text == _MISQUOTED:
+            return "supported", "a quote the evidence never contains"
+        if text == _OFF_TOPIC:
+            return "supported", _KEPT
+        return "insufficiently_supported"
+
+    run, _provider, audit_path = _finalize_draft(
+        tmp_path,
+        source=f"{_KEPT} The ferry carried timber across the bay.",
+        draft=f"{_KEPT} {_UNSUPPORTED} {_MISQUOTED} {_OFF_TOPIC}",
+        decide=decide,
+        max_repair_passes=0,
+    )
+
+    result = run()
+
+    assert result.text == _KEPT
+    audit = json.loads(audit_path.read_text(encoding="utf-8"))
+    segment_id = audit["source_segments"][0]["segment_id"]
+    removed = {item["text"]: item for item in audit["publication"]["removed_sentences"]}
+
+    def claim_of(text: str) -> dict:
+        (claim,) = removed[text]["claims"]
+        assert claim["claim_id"].startswith("V01C")
+        assert claim["evidence_ids"] == [segment_id]
+        assert claim["retrieval_complete"] is True
+        return claim
+
+    unsupported = claim_of(_UNSUPPORTED)
+    assert unsupported["verdict"] == "insufficiently_supported"
+    assert unsupported["verifier_verdicts"] == ["insufficiently_supported"]
+    assert unsupported["downgrades"] == []
+
+    misquoted = claim_of(_MISQUOTED)
+    assert misquoted["verdict"] == "insufficiently_supported"
+    assert misquoted["verifier_verdicts"] == ["supported"]
+    assert misquoted["downgrades"] == ["invalid_evidence_quotes"]
+
+    off_topic = claim_of(_OFF_TOPIC)
+    assert off_topic["verdict"] == "insufficiently_supported"
+    assert off_topic["verifier_verdicts"] == ["supported"]
+    assert off_topic["downgrades"] == ["evidence_overlap_below_floor"]
+
+
+def test_a_removed_sentence_without_claim_records_reads_and_writes_as_before() -> None:
+    from summarizer.audit import AuditRemovedSentence
+
+    older = {"text": "A sentence.", "verdict": "unverified", "reason": "Not checked."}
+
+    record = AuditRemovedSentence.model_validate(older)
+
+    assert record.model_dump(mode="json") == older
+
+
+_FERRY = "The ferry carried timber across the bay."
+_EMBELLISHED = "The ferry carried timber across the bay because traders demanded it."
+_INVENTED = "Fishermen celebrated with music."
+
+
+def _supported_when_quoted(claim, request):
+    """The verifier supports a sentence only when its evidence states it verbatim."""
+    text = claim["span_text"].strip()
+    return "supported" if text in claim["evidence"][0]["text"] else "insufficiently_supported"
+
+
+def test_an_unsupported_sentence_is_rewritten_from_its_evidence_once_before_it_is_dropped(
+    tmp_path,
+) -> None:
+    rewrites = {_EMBELLISHED: _FERRY, _INVENTED: "Fishermen celebrated with songs."}
+
+    run, provider, audit_path = _finalize_draft(
+        tmp_path,
+        source=f"{_KEPT} {_FERRY}",
+        draft=f"{_KEPT} {_EMBELLISHED} {_INVENTED}",
+        decide=_supported_when_quoted,
+        rewrite=lambda text: rewrites[text.strip()],
+    )
+
+    result = run()
+
+    # The rewrite that states only what the evidence says publishes; the one
+    # that still adds a fact is dropped, and the passing sentences still publish.
+    assert result.text == f"{_KEPT} {_FERRY}"
+    operations = [request.operation_id for request in provider.requests]
+    assert operations.count("verification-rewrite:V01") == 1
+    assert not any(operation.startswith("verification-repair:") for operation in operations)
+    rewrite_request = next(
+        request for request in provider.requests
+        if request.operation_id == "verification-rewrite:V01"
+    )
+    items = json.loads(rewrite_request.input_text.splitlines()[1])["rewrites"]
+    assert [item["span_text"].strip() for item in items] == [_EMBELLISHED, _INVENTED]
+    assert all(item["evidence"][0]["text"] == f"{_KEPT} {_FERRY}" for item in items)
+    audit = json.loads(audit_path.read_text(encoding="utf-8"))
+    assert [item["pass_index"] for item in audit["verification"]["passes"]] == [1, 2]
+    assert audit["publication"]["kind"] == "verified_subset"
+    removed = [item["text"] for item in audit["publication"]["removed_sentences"]]
+    assert removed == [_EMBELLISHED, _INVENTED, "Fishermen celebrated with songs."]
+    usage = {item["prompt_version"] for item in audit["verification"]["usage"]
+             if item["phase"] == "repair"}
+    assert usage == {"verification-rewrite/1"}
+
+
+def test_a_rewrite_without_a_full_stop_does_not_swallow_the_next_sentence(tmp_path) -> None:
+    following = "Fishermen repaired their nets on the northern pier."
+
+    run, _provider, audit_path = _finalize_draft(
+        tmp_path,
+        source=f"{_KEPT} {_FERRY} {following}",
+        draft=f"{_KEPT} {_EMBELLISHED} {following}",
+        decide=_supported_when_quoted,
+        rewrite=lambda text: _FERRY.rstrip("."),
+    )
+
+    result = run()
+
+    # The rewrite is closed with the original's full stop, so the supported
+    # sentence after it is verified on its own and still publishes.
+    assert result.text == f"{_KEPT} {_FERRY} {following}"
+    audit = json.loads(audit_path.read_text(encoding="utf-8"))
+    removed = [item["text"] for item in audit["publication"]["removed_sentences"]]
+    assert following not in " ".join(removed)
+
+
+def test_rewrites_whose_answers_overflow_the_output_reserve_go_in_separate_requests(
+    tmp_path,
+) -> None:
+    nets = "Fishermen repaired their nets on the northern pier."
+    rewrites = {
+        _EMBELLISHED: _FERRY,
+        "Fishermen repaired their nets on the northern pier after storms.": nets,
+    }
+
+    run, provider, _audit_path = _finalize_draft(
+        tmp_path,
+        source=f"{_KEPT} {_FERRY} {nets}",
+        draft=f"{_KEPT} {_EMBELLISHED} Fishermen repaired their nets on the northern pier after storms.",
+        decide=_supported_when_quoted,
+        rewrite=lambda text: rewrites[text.strip()],
+        # One rewrite answer fits this reserve, two do not, though both
+        # rewrites fit one request's input.
+        output_reserve_tokens=260,
+    )
+
+    result = run()
+
+    rewrite_requests = [
+        request for request in provider.requests
+        if request.operation_id.startswith("verification-rewrite:")
+    ]
+    assert [
+        len(json.loads(request.input_text.splitlines()[1])["rewrites"])
+        for request in rewrite_requests
+    ] == [1, 1]
+    assert result.text == f"{_KEPT} {_FERRY} {nets}"
+
+
+def test_a_fully_repaired_draft_publishes_whole(tmp_path) -> None:
+    run, _provider, audit_path = _finalize_draft(
+        tmp_path,
+        source=f"{_KEPT} {_FERRY}",
+        draft=f"{_KEPT} {_EMBELLISHED}",
+        decide=_supported_when_quoted,
+        rewrite=lambda text: _FERRY,
+    )
+
+    result = run()
+
+    assert result.text == f"{_KEPT} {_FERRY}"
+    audit = json.loads(audit_path.read_text(encoding="utf-8"))
+    assert audit["verification"]["repairs"][0]["triggering_claim_ids"] == ["V01C000002"]
+
+
+def test_no_rewrite_is_asked_when_repair_passes_are_off(tmp_path) -> None:
+    run, provider, _audit_path = _finalize_draft(
+        tmp_path,
+        source=f"{_KEPT} {_FERRY}",
+        draft=f"{_KEPT} {_EMBELLISHED}",
+        decide=_supported_when_quoted,
+        rewrite=lambda text: _FERRY,
+        max_repair_passes=0,
+    )
+
+    result = run()
+
+    assert result.text == _KEPT
+    assert not any(
+        request.operation_id.startswith("verification-rewrite:")
+        for request in provider.requests
+    )
+
+
+_STORY = (
+    "The harbour opened in May after a long winter.",
+    "The ferry carried timber across the bay each week.",
+    "Fishermen repaired their nets on the northern pier.",
+    "The council paved the coastal road in early June.",
+    "A storm damaged the lighthouse roof in late July.",
+    "Volunteers rebuilt the roof before the autumn fair.",
+)
+
+
+class _TrimmingVerifier(_ScriptedVerifier):
+    """Also answers light-trim requests by dropping the last sentence of the chunk."""
+
+    def generate(self, request):
+        if not request.operation_id.startswith("compression:"):
+            return super().generate(request)
+        self.requests.append(request)
+        from summarizer.text import default_sentence_tokenizer
+
+        chunk = "\n".join(request.input_text.splitlines()[1:-1])
+        sentences = [item.strip() for item in default_sentence_tokenizer(chunk) if item.strip()]
+        kept = sentences[: max(1, len(sentences) - 1)]
+        return GenerationResult(json.dumps({"text": " ".join(kept)}), "fake", request.model)
+
+
+def _finalize_long_editorial(tmp_path, *, editorial: str, target_words: int):
+    counter = ConservativeUtf8TokenCounter()
+    source = " ".join(_STORY)
+    document = ingest_text(source)
+    segment = whole_document_segment(document, counter)
+    in_band = " ".join(_STORY[:3])
+    summary = SummaryNode.model_validate({
+        "summary": in_band,
+        "content_units": [],
+        "entities": [], "qualifications": [], "contradictions": [],
+        "quotations": [], "provenance": [segment.segment_id], "level": 0,
+    })
+    root = TreeNode("L0N0001", 0, 0, summary, (), (segment.segment_id,))
+    provider = _TrimmingVerifier(editorial, lambda claim, request: "supported")
+    audit_path = tmp_path / "audit.json"
+    result = finalize_summary(
+        summary,
+        provider,
+        source_id=document.source_id,
+        model="test-model",
+        timeout_seconds=30,
+        target_words=target_words,
+        strategy="direct",
+        segments=(segment,),
+        nodes=(root,),
+        root_node_id=root.node_id,
+        audit_path=audit_path,
+        counter=counter,
+        source_cores={segment.segment_id: segment.text},
+        verification=VerificationConfig(enabled=True),
+        verification_context_window_tokens=10_000,
+    )
+    return result, provider, audit_path
+
+
+def test_an_editorial_draft_above_the_band_is_lightly_trimmed_before_it_is_verified(
+    tmp_path,
+) -> None:
+    target = len(" ".join(_STORY[:3]).split())
+
+    result, provider, _audit_path = _finalize_long_editorial(
+        tmp_path, editorial=" ".join(_STORY), target_words=target
+    )
+
+    operations = [request.operation_id for request in provider.requests]
+    trims = [operation for operation in operations if operation.startswith("compression:")]
+    assert trims == [
+        "compression:TC01K000001", "compression:TC02K000001", "compression:TC03K000001"
+    ]
+    assert operations.index(trims[-1]) < operations.index("verification-decompose:V01")
+    decomposition = next(
+        request for request in provider.requests
+        if request.operation_id == "verification-decompose:V01"
+    )
+    checked = [item["text"].strip() for item in json.loads(decomposition.input_text.splitlines()[1])]
+    assert checked == list(_STORY[:3])
+    assert result.text == " ".join(_STORY[:3])
+
+
+def test_an_editorial_draft_inside_the_band_is_verified_as_written(tmp_path) -> None:
+    editorial = " ".join(_STORY[:3])
+
+    result, provider, _audit_path = _finalize_long_editorial(
+        tmp_path, editorial=editorial, target_words=len(editorial.split())
+    )
+
+    assert not any(
+        request.operation_id.startswith("compression:") for request in provider.requests
+    )
+    assert result.text == editorial
+
+
+class _CharacterCounter:
+    identity = "test:characters"
+    exact = True
+    monotonic = True
+
+    def count(self, text: str) -> int:
+        return len(text)
+
+
+class _UnshortenableSourceProvider(_ScriptedVerifier):
+    """A compressor that cannot shorten, an editor that echoes its record's summary."""
+
+    def generate(self, request):
+        if request.operation_id.startswith("compression:"):
+            self.requests.append(request)
+            chunk = "\n".join(request.input_text.splitlines()[1:-1])
+            return GenerationResult(json.dumps({"text": chunk}), "fake", request.model)
+        if request.operation_id == "editorial-final":
+            self.requests.append(request)
+            record = json.loads(request.input_text.splitlines()[1])
+            return GenerationResult(
+                json.dumps({"text": record["summary"]}), "fake", request.model
+            )
+        return super().generate(request)
+
+
+def _finalize_with_an_unshortenable_source(
+    tmp_path, *, target_words: int, provider_class=None
+):
+    """A two-sentence root under the band's floor, over a 79-sentence source
+    that the compressor cannot shorten."""
+    from summarizer.budget import ContextWindow, RequestLimits
+    from summarizer.config import StrategyConfig
+
+    counter = _CharacterCounter()
+    sentences = [
+        f"The tide gauge at mooring {index} showed a calm and steady morning swell."
+        for index in range(1, 80)
+    ]
+    document = ingest_text(" ".join(sentences))
+    segment = whole_document_segment(document, counter)
+    short_root = " ".join(sentences[:2])
+    summary = SummaryNode.model_validate({
+        "summary": short_root,
+        "content_units": [],
+        "entities": [], "qualifications": [], "contradictions": [],
+        "quotations": [], "provenance": [segment.segment_id], "level": 0,
+    })
+    root = TreeNode("L0N0001", 0, 0, summary, (), (segment.segment_id,))
+    provider = (provider_class or _UnshortenableSourceProvider)(
+        "", lambda claim, request: "supported"
+    )
+    audit_path = tmp_path / "audit.json"
+
+    result = finalize_summary(
+        summary,
+        provider,
+        source_id=document.source_id,
+        model="test-model",
+        timeout_seconds=30,
+        target_words=target_words,
+        strategy="direct",
+        segments=(segment,),
+        nodes=(root,),
+        root_node_id=root.node_id,
+        request_limits=RequestLimits(
+            window=ContextWindow(tokens=32_768, assumed=False),
+            config=StrategyConfig(),
+            counter=counter,
+            correction_headroom=0,
+        ),
+        audit_path=audit_path,
+        counter=counter,
+        source_cores={segment.segment_id: segment.text},
+        verification=VerificationConfig(enabled=True),
+        verification_context_window_tokens=32_768,
+    )
+    audit = json.loads(audit_path.read_text(encoding="utf-8"))
+    return result, provider, audit, short_root
+
+
+def test_a_compressed_source_that_ends_further_from_the_target_than_the_root_is_not_used(
+    tmp_path,
+) -> None:
+    # The root (28 words) is under the floor of a 60-word target, so the whole
+    # source (about 1,000 words) is compressed, and the compressor cannot
+    # shorten it. The root is closer to the target, so the editorial is
+    # written from the root.
+    result, provider, audit, short_root = _finalize_with_an_unshortenable_source(
+        tmp_path, target_words=60
+    )
+
+    assert any(r.operation_id.startswith("compression:C") for r in provider.requests)
+    editorial = next(r for r in provider.requests if r.operation_id == "editorial-final")
+    assert json.loads(editorial.input_text.splitlines()[1])["summary"] == short_root
+    assert result.text == short_root
+    assert "source_compression_stalled" in audit["warnings"]
+    assert "editorial_draft_over_allowance" not in audit["warnings"]
+
+
+class _SlowlyShorteningSourceProvider(_UnshortenableSourceProvider):
+    """A compressor that drops one sentence from each chunk per pass."""
+
+    def generate(self, request):
+        if request.operation_id.startswith("compression:"):
+            self.requests.append(request)
+            chunk = "\n".join(request.input_text.splitlines()[1:-1])
+            sentences = chunk.split(". ")
+            shorter = ". ".join(sentences[:-1]) + "." if len(sentences) > 1 else chunk
+            return GenerationResult(json.dumps({"text": shorter}), "fake", request.model)
+        return super().generate(request)
+
+
+def test_source_compression_stops_once_it_cannot_end_closer_than_the_root(tmp_path) -> None:
+    # The root (28 words) wins unless the compressed source ends under 92
+    # words. The first pass leaves about 900 of 1,000 words, so it stops there.
+    result, provider, audit, short_root = _finalize_with_an_unshortenable_source(
+        tmp_path, target_words=60, provider_class=_SlowlyShorteningSourceProvider
+    )
+
+    passes = {
+        request.operation_id.split(":C")[1][:2]
+        for request in provider.requests
+        if request.operation_id.startswith("compression:C")
+    }
+    assert passes == {"01"}
+    assert result.text == short_root
+    assert "source_compression_stalled" in audit["warnings"]
+
+
+def test_a_compressed_source_too_long_for_the_editorial_falls_back_to_the_root_summary(
+    tmp_path,
+) -> None:
+    # With a 600-word target the compressed source (about 1,000 words) is
+    # closer than the root (28 words), so it is kept, but it is too long for
+    # the editorial request.
+    result, provider, audit, short_root = _finalize_with_an_unshortenable_source(
+        tmp_path, target_words=600
+    )
+
+    assert any(r.operation_id.startswith("compression:C") for r in provider.requests)
+    assert result.text == short_root
+    assert "editorial_draft_over_allowance" in audit["warnings"]
+    assert "source_compression_stalled" not in audit["warnings"]
+    assert audit["publication"]["kind"] == "editorial"
+
+
+def test_a_root_too_long_for_the_editorial_is_still_refused(tmp_path) -> None:
+    from summarizer.budget import BudgetFailure, ContextWindow, RequestBudgetError, RequestLimits
+    from summarizer.config import StrategyConfig
+
+    counter = _CharacterCounter()
+    sentences = [
+        f"The tide gauge at mooring {index} showed a calm and steady morning swell."
+        for index in range(1, 80)
+    ]
+    document = ingest_text(" ".join(sentences))
+    segment = whole_document_segment(document, counter)
+    # Above the band's ceiling, with no shorter version of it to write from.
+    summary = SummaryNode.model_validate({
+        "summary": " ".join(sentences),
+        "content_units": [],
+        "entities": [], "qualifications": [], "contradictions": [],
+        "quotations": [], "provenance": [segment.segment_id], "level": 0,
+    })
+    root = TreeNode("L0N0001", 0, 0, summary, (), (segment.segment_id,))
+
+    class SlightlyShorteningProvider(_UnshortenableSourceProvider):
+        """Drops one sentence in the first pass, then cannot shorten any more."""
+
+        def generate(self, request):
+            if request.operation_id == "compression:C01K000001":
+                self.requests.append(request)
+                chunk = "\n".join(request.input_text.splitlines()[1:-1])
+                shorter = chunk.rsplit(". ", 1)[0] + "."
+                return GenerationResult(json.dumps({"text": shorter}), "fake", request.model)
+            return super().generate(request)
+
+    provider = SlightlyShorteningProvider("", lambda claim, request: "supported")
+
+    with pytest.raises(RequestBudgetError) as caught:
+        finalize_summary(
+            summary,
+            provider,
+            source_id=document.source_id,
+            model="test-model",
+            timeout_seconds=30,
+            target_words=60,
+            strategy="direct",
+            segments=(segment,),
+            nodes=(root,),
+            root_node_id=root.node_id,
+            request_limits=RequestLimits(
+                window=ContextWindow(tokens=32_768, assumed=False),
+                config=StrategyConfig(),
+                counter=counter,
+                correction_headroom=0,
+            ),
+            audit_path=tmp_path / "audit.json",
+            counter=counter,
+            source_cores={segment.segment_id: segment.text},
+            verification=VerificationConfig(enabled=True),
+            verification_context_window_tokens=32_768,
+        )
+
+    assert caught.value.failure is BudgetFailure.OUTPUT_CANNOT_HOLD_DRAFT
+    assert not any(r.operation_id == "editorial-final" for r in provider.requests)
+    # The refusal names the compressed draft, not the longer root it came from.
+    import re
+
+    needed = int(re.search(r"needs (\d+) output tokens", str(caught.value)).group(1))
+    assert needed < len(summary.summary) + 64

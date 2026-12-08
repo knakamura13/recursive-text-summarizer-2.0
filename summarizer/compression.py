@@ -537,6 +537,7 @@ def compress_to_target(
     work_prefix: str = "",
     rejected_pass_limit: int = 1,
     owned_ids: Collection[str] = (),
+    abandon_above: int | None = None,
 ) -> CompressionResult:
     """Shorten `text` by repeated light passes until it is within the target band.
 
@@ -556,6 +557,11 @@ def compress_to_target(
     With `limits`, every chunk request is budgeted and carries its allowance.
     `work_prefix` scopes the work ids of one section's compression apart from
     the run's own and from other sections'.
+
+    With `abandon_above`, the loop also stops once the text cannot plausibly
+    end at or below that many words: when even remaining passes that together
+    shortened it twice as much as the last pass did would leave it above.
+    The caller discards such a result, so the passes it saves are wasted work.
     """
     if target_words <= 0:
         raise ValueError("target_words must be positive")
@@ -603,7 +609,10 @@ def compress_to_target(
             continue
         accepted += 1
         rejected = 0
-        shortened = 1 - word_count(current) / word_count(previous)
+        kept = word_count(current) / word_count(previous)
+        if abandon_above is not None and word_count(current) * kept * kept > abandon_above:
+            break
+        shortened = 1 - kept
         slow_passes = slow_passes + 1 if shortened < SLOW_PASS_FRACTION else 0
         if slow_passes >= SLOW_PASS_LIMIT:
             break

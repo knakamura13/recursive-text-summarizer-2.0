@@ -38,7 +38,16 @@ JSON paths read by the web application (offsets are code points, i.e. Python
     the order verification first saw them, with `text`, `verdict`
     (`contradicted`, `insufficiently_supported`, `not_meaningfully_verifiable`,
     `unverified`, or `unfinished` for a last draft sentence that stops before
-    its end and is never verified), and a readable `reason`.
+    its end and is never verified), and a readable `reason`. `claims[]`,
+    absent in older audits and when the sentence was never assessed, says
+    why each of its claims failed in the check that removed it: `claim_id`,
+    the final `verdict`, `verifier_verdicts` (the verifier's own verdict per
+    finding, before any deterministic check), `downgrades` (each check that
+    then changed it: `invalid_evidence_quotes`,
+    `evidence_overlap_below_floor`, `unresolved_escalation`,
+    `incomplete_retrieval`, `conflicting_evidence`,
+    `inconsistent_meaningfulness`), `evidence_ids` (the passages retrieved for
+    the claim; empty when none was) and `retrieval_complete`.
   - `substitutions[]`, absent when none was proposed: with `strict_numbers`
     on, each rejected draft sentence swapped for a source sentence, with
     `original_text`, `original_verdict`, `replacement_text`, the verifier's
@@ -70,7 +79,12 @@ JSON paths read by the web application (offsets are code points, i.e. Python
   heading is the only source text, and sentence quotations are redacted as in
   `publication`.
 - `warnings[]`: `verified_sentence_subset`, `verified_content_unit_fallback`,
-  or, in a failure audit written without a publication,
+  `editorial_draft_over_allowance` (the text compressed from the whole source
+  was too long for the editorial to rewrite, so it was written from the
+  shorter root summary instead), `source_compression_stalled` (the root
+  summary was under the target band, and compressing the whole source ended
+  further from the target than the root, so the editorial was written from
+  the root), or, in a failure audit written without a publication,
   `verified_content_unit_fallback_failed`.
 - `verification.passes[]`: the claim verdicts (`assessments[].claim_id`, the
   work id of the claim item events) and evidence identifiers of every
@@ -119,7 +133,7 @@ from summarizer.providers.base import GenerationResult
 from summarizer.safety import redact_text
 from summarizer.sections import SectionTree
 from summarizer.segmentation import SourceSegment
-from summarizer.verification import RETRIEVAL_METHODS, ClaimVerdict
+from summarizer.verification import CLAIM_DOWNGRADES, RETRIEVAL_METHODS, ClaimVerdict
 
 if TYPE_CHECKING:
     from summarizer.verification import VerificationResult
@@ -162,6 +176,7 @@ _VERIFICATION_PROMPT_VERSION = frozenset(
         "verification-classification/7",
         "verification-reassessment/1",
         "verification-repair/1",
+        "verification-rewrite/1",
     }
 )
 _FINISH_STATUSES = frozenset(
@@ -692,6 +707,46 @@ class AuditPublishedSentence(_AuditRecord):
         return self
 
 
+_VerdictValue = Literal[
+    "supported",
+    "contradicted",
+    "insufficiently_supported",
+    "not_meaningfully_verifiable",
+]
+
+
+class AuditRemovedClaim(_AuditRecord):
+    """Why one claim of a removed sentence failed, in the check that removed it.
+
+    `verifier_verdicts` are the verifier's own verdicts, one per finding,
+    before any deterministic check; `downgrades` names each check that then
+    changed the verdict; `evidence_ids` are the passages retrieved for the
+    claim (empty when none was), and `retrieval_complete` is false when some
+    passages were left out.
+    """
+
+    claim_id: str
+    verdict: _VerdictValue
+    verifier_verdicts: tuple[_VerdictValue, ...]
+    downgrades: tuple[str, ...]
+    evidence_ids: tuple[str, ...]
+    retrieval_complete: bool
+
+    _valid_evidence_ids = field_validator("evidence_ids")(_audit_segment_ids)
+
+    @field_validator("claim_id")
+    @classmethod
+    def _claim_identity(cls, value: str) -> str:
+        if not _VERIFICATION_CLAIM_ID.fullmatch(value):
+            raise ValueError("removed claim must name a verification claim")
+        return value
+
+    @field_validator("downgrades", mode="before")
+    @classmethod
+    def _closed_downgrades(cls, value: object) -> tuple[str, ...]:
+        return _audit_closed_codes(value, allowed=CLAIM_DOWNGRADES, label="downgrades")
+
+
 class AuditRemovedSentence(_AuditRecord):
     text: str
     verdict: Literal[
@@ -702,8 +757,18 @@ class AuditRemovedSentence(_AuditRecord):
         "unfinished",
     ]
     reason: str
+    # Absent in audits written before claims were recorded, and when the
+    # sentence never reached claim assessment.
+    claims: tuple[AuditRemovedClaim, ...] = ()
 
     _valid_text = field_validator("text", "reason", mode="before")(_audit_prose)
+
+    @model_serializer(mode="wrap")
+    def _omit_absent_claims(self, handler: SerializerFunctionWrapHandler) -> dict[str, Any]:
+        data = handler(self)
+        if not data.get("claims"):
+            data.pop("claims", None)
+        return data
 
 
 class AuditSubstitution(_AuditRecord):

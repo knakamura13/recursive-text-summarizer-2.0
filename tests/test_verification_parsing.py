@@ -314,12 +314,42 @@ def test_a_quote_differing_by_any_other_character_is_still_rejected(quote) -> No
         _one_claim_findings([quote], _PASSAGE)
 
 
-# A PDF text layer spells "fi" and "ff" as ligatures and splits words with a
-# hyphen at line ends. A model copying the quote writes the plain word.
+# A PDF text layer may spell "fi" and "ff" as one ligature character
+# (U+FB01, U+FB00) and break a word across lines with a hyphen. A model
+# copying a quote writes the letters and joins the word.
 _PDF_PASSAGE = (
+    "They keep reﬁtting the model and re-\nport the ﬁtted eﬀect. "
+    "A well-\n  known case. An e-mail. A new observation\u2014\nthat is, unseen."
+)
+
+# One quote can cross several line-end hyphens, keeping some and dropping
+# others: "bias-variance" keeps its hyphen and "depends" drops it.
+_HYPHENATED_PDF_PASSAGE = (
     "We avoid reﬁtting the model.\nThe bias-\nvariance trade-oﬀ de-\n"
     "pends on k. Its cost is ½ of that."
 )
+
+
+@pytest.mark.parametrize(
+    ("quote", "recorded"),
+    (
+        ("keep refitting the model", "keep reﬁtting the model"),
+        ("keep reﬁtting the model", "keep reﬁtting the model"),
+        ("report the fitted effect.", "re-\nport the ﬁtted eﬀect."),
+        ("re- port the fitted effect.", "re-\nport the ﬁtted eﬀect."),
+        ("A well-known case.", "A well-\n  known case."),
+        # A dash at a line end is closed up too, whichever dash the quote writes.
+        ("observation\u2014that is", "observation\u2014\nthat is"),
+        ("observation-that is", "observation\u2014\nthat is"),
+    ),
+)
+def test_a_quote_spelling_out_ligatures_or_joining_a_broken_word_is_recorded_as_the_source_text(
+    quote, recorded
+) -> None:
+    findings = _one_claim_findings([quote], _PDF_PASSAGE)
+
+    assert findings[0].verdict is ClaimVerdict.SUPPORTED
+    assert findings[0].exact_quotes == (recorded,)
 
 
 @pytest.mark.parametrize(
@@ -335,13 +365,77 @@ _PDF_PASSAGE = (
         ),
     ),
 )
-def test_a_quote_differing_only_by_ligatures_or_line_end_hyphens_is_recorded_as_the_source_text(
+def test_each_line_end_hyphen_in_one_quote_is_kept_or_dropped_on_its_own(
     quote, recorded
 ) -> None:
-    findings = _one_claim_findings([quote], _PDF_PASSAGE)
+    findings = _one_claim_findings([quote], _HYPHENATED_PDF_PASSAGE)
 
     assert findings[0].verdict is ClaimVerdict.SUPPORTED
     assert findings[0].exact_quotes == (recorded,)
+
+
+# PDF import puts a page marker between pages, which can fall inside a
+# sentence, and a text layer may put an italic word on its own line, ahead of
+# the comma after it. A model copying a quote leaves both out.
+_PAGED_PASSAGE = (
+    "She kept going for\n\n--- Page 5 ---\n\nseveral years. The old word\n"
+    "foo\n,\twhich means\nbar\n."
+)
+
+
+@pytest.mark.parametrize(
+    ("quote", "recorded"),
+    (
+        (
+            "She kept going for several years.",
+            "She kept going for\n\n--- Page 5 ---\n\nseveral years.",
+        ),
+        ("for --- Page 5 --- several", "for\n\n--- Page 5 ---\n\nseveral"),
+        (
+            "The old word foo, which means bar.",
+            "The old word\nfoo\n,\twhich means\nbar\n.",
+        ),
+        ("foo , which", "foo\n,\twhich"),
+    ),
+)
+def test_a_quote_leaving_out_a_page_marker_or_a_space_before_punctuation_is_recorded_as_the_source_text(
+    quote, recorded
+) -> None:
+    findings = _one_claim_findings([quote], _PAGED_PASSAGE)
+
+    assert findings[0].verdict is ClaimVerdict.SUPPORTED
+    assert findings[0].exact_quotes == (recorded,)
+
+
+@pytest.mark.parametrize(
+    "quote",
+    (
+        "keep refiting the model",
+        "rep ort the fitted effect.",
+        "An email.",
+        # Half of a ligature is not its letter: "the f" does not quote "the ﬁ".
+        "the f",
+    ),
+)
+def test_a_quote_of_a_pdf_passage_differing_by_any_other_character_is_still_rejected(
+    quote,
+) -> None:
+    with pytest.raises(VerificationResponseError, match="quote not in evidence"):
+        _one_claim_findings([quote], _PDF_PASSAGE)
+
+
+@pytest.mark.parametrize(
+    "quote",
+    (
+        "She kept going for 5 several years.",
+        "The old wordfoo, which",
+    ),
+)
+def test_a_quote_of_a_paged_passage_differing_by_any_other_character_is_still_rejected(
+    quote,
+) -> None:
+    with pytest.raises(VerificationResponseError, match="quote not in evidence"):
+        _one_claim_findings([quote], _PAGED_PASSAGE)
 
 
 @pytest.mark.parametrize(
@@ -358,7 +452,7 @@ def test_a_quote_differing_only_by_ligatures_or_line_end_hyphens_is_recorded_as_
 )
 def test_folding_does_not_accept_a_changed_word_half_a_ligature_or_a_superscript_digit(quote) -> None:
     with pytest.raises(VerificationResponseError, match="quote not in evidence"):
-        _one_claim_findings([quote], _PDF_PASSAGE)
+        _one_claim_findings([quote], _HYPHENATED_PDF_PASSAGE)
 
 
 def test_two_quotes_of_the_same_source_text_count_once() -> None:
