@@ -373,13 +373,18 @@ def _fixture_document(spec: EvaluationCase) -> SourceDocument:
     return ingest_text(text, path=path)
 
 
+_EVALUATION_OUTPUT_TOKENS = 8_750
+
+
 def _strategy_for(document: SourceDocument, strategy: str, counter: CharacterCounter) -> StrategyConfig:
-    # Room for one correction note and the 220-word editorial allowance
-    # (3 * 220 + 1024), which every request budget now reserves.
+    # Room for one correction note and the output allowance, which every
+    # request budget reserves. The allowance covers the extraction answer for
+    # the largest original document (7,000 tokens at 0.8 of the allowance) and
+    # the 220-word editorial allowance (3 * 220 + 1024).
     overhead = (
         measure_overhead(counter, with_overlap=False).total
         + correction_headroom(counter)
-        + 1_684
+        + _EVALUATION_OUTPUT_TOKENS
     )
     if strategy == "direct":
         context_window = overhead + len(document.text) + 1_000
@@ -390,7 +395,7 @@ def _strategy_for(document: SourceDocument, strategy: str, counter: CharacterCou
     return StrategyConfig(
         strategy=strategy,  # type: ignore[arg-type]
         context_window=context_window,
-        max_output_tokens=128,
+        max_output_tokens=_EVALUATION_OUTPUT_TOKENS,
         safety_margin_tokens=0,
         safety_margin_fraction=0,
     )

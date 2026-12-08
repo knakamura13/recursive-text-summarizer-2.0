@@ -356,7 +356,7 @@ def test_mode_off_requests_carry_no_section_text() -> None:
 
 def test_a_section_mode_run_is_hierarchical_even_when_the_document_fits_one_request() -> None:
     direct = StrategyConfig(
-        context_window=100_000, max_output_tokens=1, safety_margin_tokens=0, safety_margin_fraction=0
+        context_window=100_000, max_output_tokens=10_000, safety_margin_tokens=0, safety_margin_fraction=0
     )
     text = "# A\n\n" + body("a", 20) + "# B\n\n" + body("b", 20)
     document = ingest_text(text)

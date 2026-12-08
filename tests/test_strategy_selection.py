@@ -6,6 +6,7 @@ from summarizer.budget import (
     BudgetFailure,
     RequestBudgetError,
     correction_headroom,
+    extraction_source_limit,
     measure_overhead,
     select_strategy,
 )
@@ -24,17 +25,22 @@ class CharacterCounter:
 
 
 def config_for(document_tokens: int, *, slack: int, **overrides: object) -> StrategyConfig:
-    """Build a configuration whose capacity is `document_tokens + slack`."""
+    """Build a configuration whose capacity is `document_tokens + slack`.
+
+    The output allowance defaults to one that can hold the extraction answer
+    for the whole document, so only the context window decides the fit.
+    """
     counter = CharacterCounter()
     overhead = measure_overhead(counter, with_overlap=False)
     base: dict[str, object] = {
-        "max_output_tokens": 1,
+        "max_output_tokens": 2 * document_tokens,
         "safety_margin_tokens": 0,
         "safety_margin_fraction": 0,
     }
     base.update(overrides)
+    output = int(base["max_output_tokens"])  # type: ignore[call-overload]
     window = (
-        overhead.total + 1 + correction_headroom(counter) + document_tokens + slack
+        overhead.total + output + correction_headroom(counter) + document_tokens + slack
     )
     base["context_window"] = window
     return StrategyConfig(**base)  # type: ignore[arg-type]
@@ -76,6 +82,35 @@ def test_selects_direct_exactly_at_capacity() -> None:
     assert report.document_tokens == report.usable_input_capacity
 
 
+def test_auto_routes_a_source_too_long_to_extract_in_one_answer_to_hierarchical() -> None:
+    """A direct request whose input fits the window can still need more output
+    than the allowance: its extraction answer lists the source's facts, so the
+    answer grows with the source."""
+    limit = extraction_source_limit(1_000)
+    text = "a" * (limit + 1)
+    report = select(text, config_for(len(text), slack=10_000, max_output_tokens=1_000))
+
+    assert report.strategy == "hierarchical"
+    assert report.fits is False
+    assert f"{limit} source tokens" in report.reason
+    assert "output allowance of 1000" in report.reason
+
+
+def test_auto_keeps_direct_for_a_source_at_the_extraction_limit() -> None:
+    limit = extraction_source_limit(1_000)
+    report = select("a" * limit, config_for(limit, slack=10_000, max_output_tokens=1_000))
+
+    assert report.strategy == "direct"
+    assert report.fits is True
+
+
+def test_the_extraction_limit_leaves_room_above_the_densest_traced_answer() -> None:
+    """Traced extraction answers reached 0.88 output tokens per source token,
+    and one was cut off above 0.92, so a source must stay below the allowance."""
+    assert extraction_source_limit(4_096) == 3_276
+    assert extraction_source_limit(1) == 1
+
+
 def test_an_assumed_window_routes_auto_to_hierarchical() -> None:
     """A guessed window must not be gambled on a direct request."""
     report = select_strategy(
@@ -84,7 +119,7 @@ def test_an_assumed_window_routes_auto_to_hierarchical() -> None:
         provider="ollama",
         model="qwen3.8",
         config=StrategyConfig(
-            max_output_tokens=1, safety_margin_tokens=0, safety_margin_fraction=0
+            max_output_tokens=1_000, safety_margin_tokens=0, safety_margin_fraction=0
         ),
     )
 
@@ -172,7 +207,7 @@ def test_report_carries_the_counter_and_overhead_it_used() -> None:
     assert report.counter_identity == "test:characters"
     assert report.counter_exact is True
     assert report.overhead.total > 0
-    assert report.reserved_output_tokens == 1
+    assert report.reserved_output_tokens == 20
     assert report.reason
 
 
