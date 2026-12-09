@@ -555,3 +555,108 @@ def test_a_sections_drafting_warning_reaches_the_audit(monkeypatch, tmp_path) ->
 
     warnings = json.loads(audit_path.read_text(encoding="utf-8"))["warnings"]
     assert warnings.count("editorial_draft_over_allowance") == 1
+
+
+class SectionClaimCheckTooLarge(CharacterCounter):
+    """Counts every claim check that carries Gamma's source as over any context window.
+
+    Decomposition and every other section's claim checks are counted as usual,
+    so only Gamma's classification exceeds capacity.
+    """
+
+    def count(self, text: str) -> int:
+        if "CLASSIFICATION-DATA-BEGIN" in text and "unicorn" in text:
+            return 10**9
+        return len(text)
+
+
+class OtterClaimsUnanswered(SectionProvider):
+    """Never answers for a claim about the otter, however often it is asked again."""
+
+    def _classify(self, request: GenerationRequest) -> dict[str, object]:
+        payload = super()._classify(request)
+        claims = json.loads(request.input_text.splitlines()[1])["claims"]
+        otter = {claim["claim_id"] for claim in claims if "otter" in claim["span_text"]}
+        return {"findings": [item for item in payload["findings"] if item["claim_id"] not in otter]}
+
+
+def test_a_section_whose_claim_check_exceeds_capacity_is_incomplete_not_unsupported(
+    tmp_path,
+) -> None:
+    from summarizer.verification import VerificationRuntime
+
+    provider = SectionProvider(DRAFTS)
+    runtime = VerificationRuntime(
+        provider=provider,
+        counter=SectionClaimCheckTooLarge(),
+        model=APP.model,
+        timeout_seconds=30,
+        context_window_tokens=100_000,
+    )
+    audit_path = tmp_path / "audit.json"
+    result, _ = run(provider=provider, verification_runtime=runtime, audit_path=audit_path)
+    ids = by_heading(result)
+    gamma = result.section_publications[ids["Gamma"]]
+
+    assert gamma.status == "empty"
+    assert "did not finish" in gamma.reason and "supported" not in gamma.reason
+    # The sentences were never judged, so none is listed as removed.
+    assert gamma.removed_sentences == ()
+    assert [(item.text, item.code) for item in gamma.unresolved_sentences] == [
+        ("The zebra did something.", "classification_capacity_failed"),
+        ("The otter did something.", "classification_capacity_failed"),
+    ]
+    assert all("did not fit the context window" in item.reason for item in gamma.unresolved_sentences)
+    # Sections whose checks finished are unaffected.
+    beta = result.section_publications[ids["Beta"]]
+    assert (beta.status, beta.unresolved_sentences) == ("verified", ())
+
+    audit = json.loads(audit_path.read_text(encoding="utf-8"))
+    assert "verification_incomplete" in audit["warnings"]
+    records = {record["heading"]: record["publication"] for record in audit["sections"]}
+    assert records["Gamma"]["removed_sentences"] == []
+    assert [item["code"] for item in records["Gamma"]["unresolved_sentences"]] == [
+        "classification_capacity_failed",
+        "classification_capacity_failed",
+    ]
+    # A section with nothing unresolved writes no key, as audits did before.
+    assert "unresolved_sentences" not in records["Beta"]
+
+
+def test_unanswered_claims_leave_their_sentences_unresolved_beside_removed_and_published_ones(
+    tmp_path,
+) -> None:
+    audit_path = tmp_path / "audit.json"
+    result, _ = run(provider=OtterClaimsUnanswered(DRAFTS), audit_path=audit_path)
+    ids = by_heading(result)
+    alpha, child, gamma = (
+        result.section_publications[ids[heading]] for heading in ("Alpha", "Alpha one", "Gamma")
+    )
+
+    # The supported sentence still publishes, the checked one is removed, and
+    # the unanswered one is unresolved, not unsupported.
+    assert (alpha.status, alpha.text) == ("verified", "The zebra did something.")
+    assert [(item.text, item.verdict) for item in alpha.removed_sentences] == [
+        ("The heron did something.", "insufficiently_supported")
+    ]
+    assert [(item.text, item.code) for item in alpha.unresolved_sentences] == [
+        ("The otter did something.", "omitted")
+    ]
+    assert alpha.warnings == ("verification_incomplete",)
+    assert child.status == "empty" and child.removed_sentences == ()
+    assert child.reason == (
+        "verification did not finish, so no sentence of the section could be published"
+    )
+    assert gamma.status == "empty"
+    assert gamma.reason == (
+        "no checked sentence was supported by the section's source, "
+        "and verification did not finish for the rest"
+    )
+    assert [item.text for item in gamma.removed_sentences] == ["The zebra did something."]
+    assert [item.text for item in gamma.unresolved_sentences] == ["The otter did something."]
+
+    audit = json.loads(audit_path.read_text(encoding="utf-8"))
+    assert audit["warnings"].count("verification_incomplete") == 1
+    assert "The otter did something." not in {
+        item["text"] for item in audit["publication"]["removed_sentences"]
+    }

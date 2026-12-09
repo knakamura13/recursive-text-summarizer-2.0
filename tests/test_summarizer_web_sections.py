@@ -17,7 +17,14 @@ from summarizer_web.services import runs_service
 from summarizer_web.services.events_service import start_attempt
 from tests.support.web_runs import seed_document, seed_run
 from tests.support.web_views import web_client
-from tests.test_section_prose import DRAFTS, TEXT, CharacterCounter, SectionProvider, pages_of
+from tests.test_section_prose import (
+    DRAFTS,
+    TEXT,
+    CharacterCounter,
+    SectionClaimCheckTooLarge,
+    SectionProvider,
+    pages_of,
+)
 
 NO_HEADINGS = "This document has no headings, so it was summarized without preserving sections."
 CONFIG = {
@@ -139,6 +146,31 @@ def test_a_document_with_headings_yields_section_nodes_publications_and_audit_re
         "The heron did something.",
     ]
     assert summary["word_count"] == 12
+
+
+def test_a_section_left_incomplete_by_capacity_is_reported_as_incomplete_through_the_api(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(runner, "build_counter", lambda app: SectionClaimCheckTooLarge())
+    run_id = seed(outline=outline_of(TEXT), preserve_sections=True)
+    complete(run_id)
+
+    response = client.get(f"/api/v1/runs/{run_id}/sections").json()
+    published = {item["heading"]: item for item in response["sections"]}
+    gamma = published["Gamma"]
+    assert gamma["status"] == "empty"
+    assert "did not finish" in gamma["reason"] and "supported" not in gamma["reason"]
+    assert gamma["removed_sentences"] == []
+    assert [(item["text"], item["code"]) for item in gamma["unresolved_sentences"]] == [
+        ("The zebra did something.", "classification_capacity_failed"),
+        ("The otter did something.", "classification_capacity_failed"),
+    ]
+    assert all(item["reason"] for item in gamma["unresolved_sentences"])
+    assert published["Beta"]["unresolved_sentences"] == []
+    # The Run says its verification did not finish.
+    summary = client.get(f"/api/v1/runs/{run_id}/summary").json()
+    [notice] = [item for item in summary["notices"] if item["code"] == "verification_incomplete"]
+    assert notice["severity"] == "warning"
 
 
 def test_the_audit_holds_headings_and_prose_it_wrote_but_never_source_prose(

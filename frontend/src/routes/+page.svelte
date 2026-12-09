@@ -102,7 +102,7 @@
 </script>
 
 <svelte:head>
-	<title>Library · Recursive Summarizer</title>
+	<title>Library | Recursive Summarizer</title>
 </svelte:head>
 
 <div

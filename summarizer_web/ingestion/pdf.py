@@ -1,4 +1,10 @@
-"""PDF extraction: the text layer through pypdf, OCR where it is missing.
+"""PDF extraction: the text layer through pdfium, OCR where it is missing.
+
+The text layer is read with pdfium, which spaces words set in different fonts
+by where they sit on the line. pypdf reads the bookmarks and the layout for the
+heading heuristic, and the text of a page that pdfium cannot read. A block of
+text beside the body column, such as a margin note, is moved to the end of its
+page so it does not split a sentence of the body.
 
 A page is OCR'd (rendered whole with pypdfium2, recognized by Tesseract) when
 its text layer has fewer than SPARSE_PAGE_CHARS non-space characters. The OCR
@@ -9,6 +15,7 @@ extract.assemble).
 
 from __future__ import annotations
 
+import bisect
 import math
 import re
 from collections.abc import Callable
@@ -16,6 +23,7 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 
 import pypdfium2 as pdfium
+import pypdfium2.raw as pdfium_c
 from pypdf import PdfReader
 
 from summarizer_web.config import MAX_IMPORT_PAGES, OCR_DPI
@@ -568,6 +576,174 @@ def detect_layout_headings(reader: PdfReader) -> list[OutlineHint]:
         return []
 
 
+# Text layer through pdfium (#213). pypdf joins a word to the next one when the two are set in
+# different fonts ("thevariance"); pdfium spaces them by position. pdfium marks a hyphen it found
+# at a line end (code 2 per character, U+FFFE in the page text) and joins the two lines. The Import
+# writes it back as a hyphen and a line break, as pypdf did, so quote matching can still join the
+# word (see summarizer.verification).
+_LINE_END_HYPHENS = frozenset({0x02, 0xFFFE})
+# Side notes: a block of text beside the body column (a margin note, a caption in the margin)
+# is moved to the end of the page. Each constant is a tunable.
+_GUTTER_EM = 0.5  # A strip this many line heights wide that no text on the page crosses separates two blocks.
+_MIN_BODY_LINES = 3  # The body block needs this many lines before a block beside it counts as a side note.
+_MIN_NOTE_LETTERS = 3  # A block with fewer letters (a page number, a hanging section number) stays in place.
+_MAX_NOTE_SHARE = 0.5  # A block with more letters than this share of the body's is a column, and stays in place.
+
+
+@dataclass(slots=True)
+class _Char:
+    text: str
+    unmapped: bool  # The font gives the glyph no Unicode value; pdfium wrote its code.
+    box: tuple[float, float, float, float] | None  # left, bottom, right, top; None for whitespace.
+
+
+def _pdfium_chars(textpage: pdfium.PdfTextPage) -> list[_Char]:
+    """Each character of the page, with its loose box. pdfium inserts only spaces and line breaks.
+
+    pdfium counts UTF-16 code units: a character beyond U+FFFF (a math italic letter) takes two
+    indices. It is written at the first, and the second is left empty.
+    """
+    count = textpage.count_chars()
+    codes: list[int] = []
+    for char in textpage.get_text_range():  # One call, where a call per character is slow.
+        code = ord(char)
+        codes.extend((0xD800 + ((code - 0x10000) >> 10), 0xDC00 + (code & 0x3FF)) if code > 0xFFFF else (code,))
+    if len(codes) != count:
+        codes = [pdfium_c.FPDFText_GetUnicode(textpage, index) for index in range(count)]
+    rect = pdfium_c.FS_RECTF()
+    chars: list[_Char] = []
+    for index, code in enumerate(codes):
+        unmapped = pdfium_c.FPDFText_HasUnicodeMapError(textpage, index) == 1
+        following = codes[index + 1] if index + 1 < count else 0
+        if code in _LINE_END_HYPHENS and not unmapped:
+            char = "-\n"
+        elif 0xD800 <= code <= 0xDBFF and 0xDC00 <= following <= 0xDFFF:
+            char = chr(0x10000 + ((code - 0xD800) << 10) + (following - 0xDC00))
+        elif 0 < code <= 0x10FFFF and not 0xD800 <= code <= 0xDFFF:
+            char = chr(code)
+        else:
+            char = ""
+        box = None
+        if char.strip() and pdfium_c.FPDFText_GetLooseCharBox(textpage, index, rect):
+            box = (rect.left, rect.bottom, rect.right, rect.top)
+        chars.append(_Char(char, unmapped, box))
+    return chars
+
+
+def _without_unmapped_runs(chars: list[_Char]) -> list[_Char]:
+    """`chars` without runs of two or more unmapped glyphs, which draw figures, not words.
+
+    The pdfium counterpart of `without_glyph_names`: whitespace between unmapped glyphs belongs
+    to their run, so a line of them goes whole. A lone unmapped glyph stays.
+    """
+    drop: set[int] = set()
+    index = 0
+    while index < len(chars):
+        if not chars[index].unmapped:
+            index += 1
+            continue
+        members = []
+        probe = index
+        while probe < len(chars) and (chars[probe].unmapped or not chars[probe].text.strip()):
+            if chars[probe].unmapped:
+                members.append(probe)
+            probe += 1
+        if len(members) >= 2:
+            drop.update(range(index, members[-1] + 1))
+        index = members[-1] + 1
+    return [char for position, char in enumerate(chars) if position not in drop]
+
+
+def _line_count(boxes: list[tuple[float, float, float, float]], height: float) -> int:
+    bottoms = sorted(box[1] for box in boxes)
+    return 1 + sum(1 for lower, upper in zip(bottoms, bottoms[1:]) if upper - lower > 0.5 * height)
+
+
+def _side_notes(chars: list[_Char]) -> dict[int, int]:
+    """Block number of each character in a side note, by character index; see the constants above.
+
+    Blocks are separated by vertical strips that no character on the page crosses, so a full-width
+    line joins every block it spans. The block with the most letters is the body.
+    """
+    boxes = {index: char.box for index, char in enumerate(chars) if char.box is not None}
+    if not boxes:
+        return {}
+    height = _median([box[3] - box[1] for box in boxes.values()])
+    if height <= 0:
+        return {}
+    blocks: list[list[float]] = []
+    for left, right in sorted((box[0], box[2]) for box in boxes.values()):
+        if blocks and left - blocks[-1][1] <= _GUTTER_EM * height:
+            blocks[-1][1] = max(blocks[-1][1], right)
+        else:
+            blocks.append([left, right])
+    if len(blocks) < 2:
+        return {}
+    starts = [block[0] for block in blocks]
+    members: list[list[int]] = [[] for _ in blocks]
+    for index, box in boxes.items():
+        members[bisect.bisect_right(starts, box[0]) - 1].append(index)
+    letters = [sum(1 for index in group if chars[index].text.isalpha()) for group in members]
+    body = max(range(len(blocks)), key=letters.__getitem__)
+    body_boxes = [boxes[index] for index in members[body]]
+    if _line_count(body_boxes, height) < _MIN_BODY_LINES:
+        return {}
+    low = min(box[1] for box in body_boxes) - height
+    high = max(box[3] for box in body_boxes) + height
+    notes: dict[int, int] = {}
+    for number, group in enumerate(members):
+        if number == body or not _MIN_NOTE_LETTERS <= letters[number] <= _MAX_NOTE_SHARE * letters[body]:
+            continue
+        if all(low <= boxes[index][1] and boxes[index][3] <= high for index in group):
+            notes.update((index, number) for index in group)
+    return notes
+
+
+def _compose(chars: list[_Char], notes: dict[int, int]) -> str:
+    """The page text with each side note's text after the body, one paragraph per note block.
+
+    A character pdfium inserted, or whitespace, goes where the last visible character went.
+    pdfium inserts a space or a line break after the body text that a note interrupts, so the
+    body keeps a break between its words.
+    """
+    body: list[str] = []
+    runs: dict[int, list[list[str]]] = {}
+    current: int | None = None  # The note block the last visible character belongs to.
+    for index, char in enumerate(chars):
+        if char.box is not None:
+            block = notes.get(index)
+            if block is not None and block != current:
+                runs.setdefault(block, []).append([])
+            current = block
+        (body if current is None else runs[current][-1]).append(char.text)
+    text = "".join(body).rstrip()
+    for block_runs in runs.values():
+        note = "\n".join(run for run in ("".join(parts).strip() for parts in block_runs) if run)
+        if note:
+            text = f"{text}\n\n{note}" if text else note
+    return text
+
+
+def _pdfium_page_text(document: pdfium.PdfDocument, index: int) -> str:
+    page = document[index]
+    try:
+        textpage = page.get_textpage()
+        try:
+            chars = _without_unmapped_runs(_pdfium_chars(textpage))
+            return _compose(chars, _side_notes(chars))
+        finally:
+            textpage.close()
+    finally:
+        page.close()
+
+
+def _open_pdfium(path: Path) -> pdfium.PdfDocument | None:
+    try:
+        return pdfium.PdfDocument(str(path))
+    except Exception:  # pypdf reads the text layer instead.
+        return None
+
+
 def extract_pdf(path: Path, progress: ProgressCallback, tesseract: Tesseract | None) -> Extraction:
     progress("reading")
     reader = _open_reader(path)
@@ -578,21 +754,37 @@ def extract_pdf(path: Path, progress: ProgressCallback, tesseract: Tesseract | N
     layer: list[str] = []
     unreadable: list[int] = []
     progress("extracting", 0, page_count, unit="pages")
-    for number in range(1, page_count + 1):
-        try:
+    document = _open_pdfium(path)
+    try:
+        for number in range(1, page_count + 1):
+            raw: str | None = None
+            if document is not None:
+                try:
+                    raw = _pdfium_page_text(document, number - 1)
+                except Exception:  # A damaged page must not fail the whole Import.
+                    raw = None
             # Bookmark-free PDFs collect layout in this same walk, for the heading heuristic.
             collector = None if hints else _PageCollector()
-            raw = reader.pages[number - 1].extract_text(visitor_text=collector) or ""
-            if collector is not None:
+            if raw is None or collector is not None:
                 try:
-                    layout[number] = collector.lines(number)
+                    fallback = reader.pages[number - 1].extract_text(visitor_text=collector) or ""
+                    if raw is None:
+                        raw = fallback
+                    if collector is not None:
+                        try:
+                            layout[number] = collector.lines(number)
+                        except Exception:
+                            pass
                 except Exception:
                     pass
-        except Exception:  # A damaged page must not fail the whole Import.
-            raw = ""
-            unreadable.append(number)
-        layer.append(clean_text(spell_out_ligatures(without_glyph_names(raw))))
-        progress("extracting", number, page_count, unit="pages")
+            if raw is None:
+                raw = ""
+                unreadable.append(number)
+            layer.append(clean_text(spell_out_ligatures(without_glyph_names(raw))))
+            progress("extracting", number, page_count, unit="pages")
+    finally:
+        if document is not None:
+            document.close()
 
     candidates = sparse_pages(layer)
     outcomes = _recognize(path, candidates, progress, tesseract) if candidates and tesseract else {}

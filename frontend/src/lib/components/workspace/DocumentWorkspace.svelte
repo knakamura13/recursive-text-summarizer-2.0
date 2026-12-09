@@ -324,7 +324,7 @@
 </script>
 
 <svelte:head>
-	<title>{doc ? `${doc.title} · Recursive Summarizer` : 'Document · Recursive Summarizer'}</title>
+	<title>{doc ? `${doc.title} | Recursive Summarizer` : 'Document | Recursive Summarizer'}</title>
 </svelte:head>
 
 <svelte:window onkeydown={onWindowKeydown} />
