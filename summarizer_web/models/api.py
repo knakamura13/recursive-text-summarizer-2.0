@@ -571,6 +571,17 @@ class RemovedSentence(ApiModel):
     reason: str | None = None
 
 
+class UnresolvedSentence(ApiModel):
+    """A drafted sentence whose verification did not finish, so it was not
+    published. It was never judged unsupported. `code` is the closed reason
+    from the audit (`omitted`, `invalid_response`, `capacity`, or the verifier
+    failure code that ended the check) and `reason` says it in words."""
+
+    text: str
+    code: str
+    reason: str | None = None
+
+
 class SummaryHeading(ApiModel):
     """One heading line of a section mode summary, in reading order.
 
@@ -617,7 +628,9 @@ class RunSection(ApiModel):
     is the written draft with verification off; `empty` published nothing, and
     `reason` says why; `heading_only` means the section has no own text, or too
     little for one sentence of the target, so its heading stands alone and no
-    model was called (`reason` says so). Pages of the section are its own text,
+    model was called (`reason` says so). `unresolved_sentences` lists the
+    drafted sentences whose verification did not finish; they are not in
+    `removed_sentences`. Pages of the section are its own text,
     and `publication_page_*` are the same span, the one the prose is checked
     against.
     """
@@ -636,6 +649,7 @@ class RunSection(ApiModel):
     text: str | None = None
     sentences: list[SummarySentence] = Field(default_factory=list)
     removed_sentences: list[RemovedSentence] = Field(default_factory=list)
+    unresolved_sentences: list[UnresolvedSentence] = Field(default_factory=list)
     citations: list[SummaryCitation] = Field(default_factory=list)
     publication_page_start: int | None = None
     publication_page_end: int | None = None

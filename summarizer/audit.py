@@ -72,7 +72,14 @@ JSON paths read by the web application (offsets are code points, i.e. Python
   `reason`, or `heading_only` with a `reason` when the section has no own text
   or under one sentence's share of the target, so its heading stands alone and
   no model was called), `kind`, `sentences[]` and `removed_sentences[]` as
-  above but checked only against the section's own segments, `citations[]`
+  above but checked only against the section's own segments,
+  `unresolved_sentences[]` (absent when empty, and only on a `verified` or
+  `empty` section: each drafted sentence whose verification did not finish,
+  never published and not in `removed_sentences[]`, with `text`, `code` (the
+  span's or claim's unresolved reason `omitted`, `invalid_response` or
+  `capacity`, or the verifier failure code that ended the check, such as
+  `classification_capacity_failed`) and a readable `reason`; the run's
+  `warnings[]` then carries `verification_incomplete`), `citations[]`
   (`segment_id`, `order`, `page_start`, `page_end`), `segment_ids` (the
   section's own segments, the only evidence it could cite), `page_start`/
   `page_end` of the own text, `target_words` (the own share of the run target
@@ -86,8 +93,10 @@ JSON paths read by the web application (offsets are code points, i.e. Python
   shorter root summary instead), `source_compression_stalled` (the root
   summary was under the target band, and compressing the whole source ended
   further from the target than the root, so the editorial was written from
-  the root), or, in a failure audit written without a publication,
-  `verified_content_unit_fallback_failed`.
+  the root), `verification_incomplete` (a section mode run left some
+  section's sentences with unfinished verification; see
+  `unresolved_sentences[]`), or, in a failure audit written without a
+  publication, `verified_content_unit_fallback_failed`.
 - `verification.passes[]`: the claim verdicts (`assessments[].claim_id`, the
   work id of the claim item events) and evidence identifiers of every
   completed check, ending with the check that produced the published text. An assessment
@@ -775,6 +784,28 @@ class AuditRemovedSentence(_AuditRecord):
         return data
 
 
+class AuditUnresolvedSentence(_AuditRecord):
+    """A drafted sentence whose verification did not finish; it never publishes.
+
+    `code` is the unresolved reason of its span or claim (`omitted`,
+    `invalid_response`, `capacity`), or the verifier failure code that ended
+    the check before it finished (for example `classification_capacity_failed`).
+    """
+
+    text: str
+    code: str
+    reason: str
+
+    _valid_text = field_validator("text", "reason", mode="before")(_audit_prose)
+
+    @field_validator("code")
+    @classmethod
+    def _closed_code(cls, value: str) -> str:
+        if not _CLOSED_CODE.fullmatch(value):
+            raise ValueError("an unresolved sentence code must be a closed identifier")
+        return value
+
+
 class AuditSubstitution(_AuditRecord):
     """A rejected draft sentence, the source sentence proposed for it, and the outcome.
 
@@ -968,6 +999,8 @@ class AuditSectionPublication(_AuditRecord):
     page_end: int | None = None
     target_words: int = Field(ge=1)
     words: int = Field(ge=0)
+    # Absent when empty, so audits without unfinished verification are unchanged.
+    unresolved_sentences: tuple[AuditUnresolvedSentence, ...] = ()
 
     _valid_segment_ids = field_validator("segment_ids")(_audit_segment_ids)
     _valid_reason = field_validator("reason", mode="before")(
@@ -977,6 +1010,8 @@ class AuditSectionPublication(_AuditRecord):
     @model_validator(mode="after")
     def _status_matches_content(self) -> AuditSectionPublication:
         _audit_page_range(self.page_start, self.page_end)
+        if self.unresolved_sentences and self.status not in ("verified", "empty"):
+            raise ValueError("only a verified or empty section has unresolved sentences")
         if self.status == "heading_only":
             if (
                 self.sentences
@@ -1018,6 +1053,8 @@ class AuditSectionPublication(_AuditRecord):
         for key in ("kind", "reason"):
             if data.get(key) is None:
                 data.pop(key, None)
+        if not data.get("unresolved_sentences"):
+            data.pop("unresolved_sentences", None)
         return data
 
 

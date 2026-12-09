@@ -60,6 +60,7 @@ from summarizer_web.models.api import (
     SummaryCitation,
     SummaryHeading,
     SummarySentence,
+    UnresolvedSentence,
 )
 from summarizer_web.services.documents_service import attachment_disposition, canonical_text
 from summarizer_web.worker.projections import (
@@ -606,6 +607,15 @@ def _run_section(context: _RunContext, record: dict[str, Any]) -> RunSection:
             )
             for item in _dicts(publication.get("removed_sentences"))
             if isinstance(item.get("text"), str)
+        ],
+        unresolved_sentences=[
+            UnresolvedSentence(
+                text=item["text"],
+                code=item["code"],
+                reason=item["reason"] if isinstance(item.get("reason"), str) else None,
+            )
+            for item in _dicts(publication.get("unresolved_sentences"))
+            if isinstance(item.get("text"), str) and isinstance(item.get("code"), str)
         ],
         citations=citations,
         publication_page_start=integer(publication, "page_start"),

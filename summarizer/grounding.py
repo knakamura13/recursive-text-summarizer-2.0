@@ -154,6 +154,32 @@ def _fit_excerpt(
     return best
 
 
+def _mandatory_overflow(
+    identifier: str,
+    passage: SourcePassage,
+    selected: Sequence[SourcePassage],
+    total: int,
+    policy: GroundingPolicy,
+    measure: Callable[[tuple[SourcePassage, ...]], int],
+) -> str:
+    """Say which passage did not fit, what it costs alone, and what the total covers.
+
+    `total` is the cost of the passages already selected plus this one, so it
+    is named as a total, with the number of passages it covers.
+    """
+    message = (
+        f"grounding reserve of {policy.max_tokens} tokens cannot hold "
+        f"mandatory source passage {identifier}"
+    )
+    if not selected:
+        return f"{message} costing {total} tokens"
+    count = len(selected) + 1
+    return (
+        f"{message}, which costs {measure((passage,))} tokens on its own: "
+        f"with it, the {count} passages selected so far total {total} tokens"
+    )
+
+
 def select_source_passages(
     children: Sequence[SummaryNode],
     *,
@@ -211,8 +237,7 @@ def select_source_passages(
             excerpt = excerpt_of(identifier)
             if excerpt is None:
                 raise BudgetError(
-                    f"grounding reserve of {policy.max_tokens} tokens cannot hold "
-                    f"mandatory source passage {identifier} costing {cost} tokens"
+                    _mandatory_overflow(identifier, passage, passages, cost, policy, measure)
                 )
             passages.append(excerpt)
             selected_ids.append(identifier)

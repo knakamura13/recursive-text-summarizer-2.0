@@ -109,3 +109,29 @@ def test_section_records_must_resolve_to_the_audit(tmp_path: Path) -> None:
     orphan = records[1].model_copy(update={"parent_id": "s4"})
     with pytest.raises(AuditError):
         with_sections(artifact, [records[0], orphan, *records[2:]])
+
+
+def test_unresolved_sentences_are_kept_only_on_a_verified_or_empty_section(tmp_path: Path) -> None:
+    from summarizer.audit import AuditSectionPublication
+
+    heading_only = audit_of(tmp_path, text="# Parent\n\n## Child\n\n" + body("zebra", 8), drafts={})
+    record = next(item for item in heading_only["sections"] if item["heading"] == "Parent")
+    unresolved = [
+        {"text": "The zebra did something.", "code": "capacity", "reason": "Not checked."}
+    ]
+    with pytest.raises(ValueError, match="unresolved sentences"):
+        AuditSectionPublication.model_validate(
+            {**record["publication"], "unresolved_sentences": unresolved}
+        )
+    with pytest.raises(ValueError, match="closed identifier"):
+        AuditSectionPublication.model_validate(
+            {
+                **record["publication"],
+                "status": "empty",
+                "unresolved_sentences": [{**unresolved[0], "code": "Not a code"}],
+            }
+        )
+    empty = AuditSectionPublication.model_validate(
+        {**record["publication"], "status": "empty", "unresolved_sentences": unresolved}
+    )
+    assert empty.model_dump(mode="json")["unresolved_sentences"] == unresolved

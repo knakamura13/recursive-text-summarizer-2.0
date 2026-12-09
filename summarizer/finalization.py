@@ -23,9 +23,10 @@ With verification enabled, exactly one of two verified texts is published:
    in the last pass are published and the rest are dropped (warning
    `verified_sentence_subset`). A supported sentence that opens with a word
    referring back ("She", "This") is dropped too when the sentence before it
-   was, and recorded as `orphaned_reference`. With `strict_numbers` on, a rejected numbered
-   sentence may first be swapped for its source sentence; the swapped draft is
-   verified again, and only sentences that pass that check publish.
+   was, and recorded as `orphaned_reference`. With `strict_numbers` on, a
+   rejected numbered sentence may first be swapped for its source sentence;
+   the swapped draft is verified again, and only sentences that pass that
+   check publish.
 
 A sentence publishes only on the verifier's own supported verdict. Shared
 names, numbers, or words never turn a rejected claim into a supported one.
@@ -71,6 +72,7 @@ from summarizer.audit import (
     AuditSectionWords,
     AuditSubstitution,
     AuditSentenceEvidence,
+    AuditUnresolvedSentence,
     Citation,
     PublicationKind,
     SectionStatus,
@@ -191,6 +193,16 @@ _UNVERIFIED_REASON = "Verification could not check this sentence."
 _UNSTATED_REASON = 'The source sentences cited for this sentence do not state "{words}".'
 _ORPHANED_REASON = "It refers back to a removed sentence."
 _UNFINISHED_REASON = "The draft ended before this sentence did."
+# Why a sentence's verification did not finish, by unresolved reason or by the
+# kind of verifier failure that ended its check.
+_UNRESOLVED_PREFIX = "Verification did not finish checking this sentence: "
+_UNRESOLVED_REASONS = {
+    "capacity": "a request did not fit the context window.",
+    "omitted": "the verifier left it unanswered after re-asking.",
+    "invalid_response": "the verifier's answers stayed unusable after re-asking.",
+    "provider": "the model failed during the check.",
+    "unusable": "the verifier's answer was unusable.",
+}
 _COMPLETED_DETAIL = {
     "editorial": "Editorial draft verified",
     "content_unit_fallback": "Published verified content units",
@@ -1213,6 +1225,62 @@ class _SentenceLedger:
         return tuple(removed)
 
 
+def _unresolved_reason(code: str) -> str:
+    if code in _UNRESOLVED_REASONS:
+        key = code
+    elif code.endswith("_capacity_failed"):
+        key = "capacity"
+    elif code.endswith("_provider_failed"):
+        key = "provider"
+    else:
+        key = "unusable"
+    return _UNRESOLVED_PREFIX + _UNRESOLVED_REASONS[key]
+
+
+def _unresolved_sentences(
+    result: VerificationResult,
+    removed: Collection[AuditRemovedSentence],
+    published: Collection[str],
+) -> tuple[AuditUnresolvedSentence, ...]:
+    """The checked draft's sentences whose verification did not finish, in draft order.
+
+    When the last pass failed, none of its sentences finished, and each takes
+    the failure code that ended the pass. Otherwise a sentence is unresolved
+    when its span, or one of its claims, is the pass's unresolved work. A
+    sentence that was published, or removed with a verdict from a check that
+    did finish, is not unresolved.
+    """
+    if not result.pass_results:
+        return ()
+    last = result.pass_results[-1]
+    if last.failed:
+        code = last.diagnostic_codes[0] if last.diagnostic_codes else "verification_incomplete"
+        codes = {span.span_id: code for span in last.spans}
+    else:
+        reasons = {work.item_id: work.reason for work in getattr(last, "unresolved", ())}
+        codes = {
+            span.span_id: reasons[span.span_id] for span in last.spans if span.span_id in reasons
+        }
+        for claim in last.claims:
+            if claim.claim_id in reasons:
+                codes.setdefault(claim.span_id, reasons[claim.claim_id])
+    # Removed sentences hold redacted text, so they are compared redacted.
+    checked = {item.text for item in removed if item.verdict != "unverified"}
+    records: dict[str, AuditUnresolvedSentence] = {}
+    for span in last.spans:
+        text = span.text.strip()
+        code = codes.get(span.span_id)
+        if code is None or not text or text in published:
+            continue
+        redacted = redact_text(text)
+        if redacted in checked or redacted in records:
+            continue
+        records[redacted] = AuditUnresolvedSentence(
+            text=text, code=code, reason=_unresolved_reason(code)
+        )
+    return tuple(records.values())
+
+
 def _published_sentences(
     text: str,
     verification: VerificationResult | None,
@@ -1519,20 +1587,33 @@ class _VerifiedPublication:
     removed: tuple[AuditRemovedSentence, ...]
     generations: tuple[GenerationResult, ...]
     substitutions: tuple[AuditSubstitution, ...] = ()
+    # Sentences of the checked draft whose verification did not finish. When
+    # the last pass itself finished, the ledger also lists them in `removed`
+    # as `unverified`; a section moves them out of its removed sentences.
+    unresolved: tuple[AuditUnresolvedSentence, ...] = ()
 
     @property
     def detail(self) -> str:
         """The VERIFYING stage's closing description."""
         if self.kind != "verified_subset":
             return _COMPLETED_DETAIL[self.kind]
+        unchecked_texts = {item.text for item in self.unresolved}
         unfinished = sum(1 for item in self.removed if item.verdict == "unfinished")
         orphaned = sum(1 for item in self.removed if item.verdict == "orphaned_reference")
-        count = len(self.removed) - unfinished - orphaned
+        count = sum(
+            1
+            for item in self.removed
+            if item.verdict not in {"unfinished", "orphaned_reference"}
+            and item.text not in unchecked_texts
+        )
         parts = [f"{count} unsupported sentence{'' if count == 1 else 's'}"] if count else []
         if orphaned:
             parts.append(
                 f"{orphaned} sentence{'' if orphaned == 1 else 's'} that referred back to one"
             )
+        if self.unresolved:
+            unchecked = len(self.unresolved)
+            parts.append(f"{unchecked} unchecked sentence{'' if unchecked == 1 else 's'}")
         if unfinished:
             parts.append("1 unfinished sentence")
         return f"Removed {' and '.join(parts)}"
@@ -1578,6 +1659,7 @@ def _verify_publication(
     kind: PublicationKind = "editorial"
     generations: tuple[GenerationResult, ...] = ()
     substitutions: tuple[AuditSubstitution, ...] = ()
+    checked: VerificationResult | None = None
     if result.failed:
         progress.phase("Removing unsupported sentences")
         subset: VerificationResult | None = None
@@ -1602,6 +1684,9 @@ def _verify_publication(
                 swapped_draft_checked = True
         if subset is None and not swapped_draft_checked:
             subset = _subset_from_first_pass(result)
+        # The subset drops unfinished spans from its last pass, so they are
+        # read from the check it was taken from.
+        checked = result
         if subset is not None:
             if result.pass_results and not result.pass_results[-1].failed:
                 orphaned = _orphaned_sentences(result.pass_results[-1])
@@ -1617,6 +1702,11 @@ def _verify_publication(
         else frozenset()
     )
     removed = ledger.removed(published, orphaned=orphaned)
+    # An orphaned sentence was supported in a finished pass, so it is never
+    # also unresolved.
+    unresolved = (
+        _unresolved_sentences(checked, removed, published) if checked is not None else ()
+    )
     if unfinished is not None and not result.failed:
         removed = (
             *removed,
@@ -1638,6 +1728,7 @@ def _verify_publication(
         removed=removed,
         generations=generations,
         substitutions=substitutions,
+        unresolved=unresolved,
     )
 
 
@@ -1942,6 +2033,7 @@ def _draft_and_verify(
                 not retried.result.failed
                 and retried.result.text.strip()
                 and not retried.removed
+                and not retried.unresolved
                 and retried.kind == "editorial"
                 and word_count(retried.result.text) < word_count(outcome.result.text)
             ):
@@ -1950,6 +2042,7 @@ def _draft_and_verify(
                     kind=outcome.kind,
                     removed=outcome.removed,
                     substitutions=outcome.substitutions,
+                    unresolved=outcome.unresolved,
                 )
     return _Drafted(
         root, editorial, compression_generations, final_text, passages, outcome, warnings
@@ -2025,7 +2118,10 @@ class SectionPublication:
     `status` is `verified` when verification kept the text, `unverified` when
     verification is off (the text is the written draft), `empty` when nothing
     could be published, and `heading_only` when the section has no own text
-    worth a sentence, so no model was asked; `reason` then says why. The prose
+    worth a sentence, so no model was asked; `reason` then says why.
+    `unresolved_sentences` are drafted sentences whose verification did not
+    finish: never published, not in `removed_sentences`, and reported at Run
+    level by the `verification_incomplete` warning. The prose
     is written from the section's own text, not its subsections:
     `node_id` is the node it was written from (None without one), `segment_ids`
     are the section's own segments, the only evidence its prose could draw on,
@@ -2051,6 +2147,25 @@ class SectionPublication:
     generations: tuple[GenerationResult, ...] = ()
     # Audit warning codes raised while this prose was written.
     warnings: tuple[str, ...] = ()
+    unresolved_sentences: tuple[AuditUnresolvedSentence, ...] = ()
+
+
+_INCOMPLETE_WARNING = "verification_incomplete"
+
+
+def _empty_section_reason(
+    removed: Collection[AuditRemovedSentence],
+    unresolved: Collection[AuditUnresolvedSentence],
+) -> str:
+    """Why a verified section published nothing: unsupported, incomplete, or both."""
+    if not unresolved:
+        return "no sentence was supported by the section's source"
+    if removed:
+        return (
+            "no checked sentence was supported by the section's source, "
+            "and verification did not finish for the rest"
+        )
+    return "verification did not finish, so no sentence of the section could be published"
 
 
 def _append_work_planner(
@@ -2165,8 +2280,11 @@ def finalize_sections(
     of the final summary, under work ids of its own, with a target that is its
     own words' share of `target_words`. Sentences that pass are published and
     the rest dropped. A section with no supported sentence publishes nothing
-    and is reported with status `empty`, not raised. Without verification the
-    written prose is published as is, marked `unverified`.
+    and is reported with status `empty`, not raised. A sentence whose
+    verification did not finish is recorded in `unresolved_sentences`, not as
+    removed, and the section carries the `verification_incomplete` warning.
+    Without verification the written prose is published as is, marked
+    `unverified`.
 
     Prose more than 10% above its section's target is then lightly trimmed
     (`_trim_prose`) and, with verification on, verified again. The trimmed
@@ -2267,7 +2385,9 @@ def finalize_sections(
         )
 
         def empty(
-            reason: str, removed: tuple[AuditRemovedSentence, ...] = ()
+            reason: str,
+            removed: tuple[AuditRemovedSentence, ...] = (),
+            unresolved: tuple[AuditUnresolvedSentence, ...] = (),
         ) -> SectionPublication:
             return SectionPublication(
                 status="empty",
@@ -2277,6 +2397,7 @@ def finalize_sections(
                 citations=(),
                 words=0,
                 reason=reason,
+                unresolved_sentences=unresolved,
                 **common,
             )
 
@@ -2302,12 +2423,22 @@ def finalize_sections(
                 **common,
             )
             continue
+        # A sentence whose check did not finish is unresolved, not removed as
+        # unsupported, and the Run reports the incomplete verification.
+        unresolved = outcome.unresolved
+        unresolved_texts = {item.text for item in unresolved}
+        removed = tuple(
+            item for item in outcome.removed if item.text not in unresolved_texts
+        )
+        if unresolved:
+            common["warnings"] = tuple(dict.fromkeys((*drafted.warnings, _INCOMPLETE_WARNING)))
         if outcome.result.failed or not outcome.result.text.strip():
+            closing = "verification incomplete" if unresolved else "nothing supported"
             runtime_observer.emit(
-                StageEvent(StageName.VERIFYING, "completed", detail=f"{label}: nothing supported")
+                StageEvent(StageName.VERIFYING, "completed", detail=f"{label}: {closing}")
             )
             publications[section.id] = empty(
-                "no sentence was supported by the section's source", outcome.removed
+                _empty_section_reason(removed, unresolved), removed, unresolved
             )
             continue
         runtime_observer.emit(
@@ -2321,7 +2452,7 @@ def finalize_sections(
                 _published_sentences(text, outcome.result, passages=drafted.passages),
                 drafted.passages,
             ),
-            removed_sentences=outcome.removed,
+            removed_sentences=removed,
             citations=_section_citations(
                 outcome.result,
                 drafted.root,
@@ -2332,6 +2463,7 @@ def finalize_sections(
             ),
             words=word_count(text),
             kind=outcome.kind,
+            unresolved_sentences=unresolved,
             **common,
         )
     return publications
@@ -2358,6 +2490,7 @@ def _audit_section_publication(publication: SectionPublication) -> AuditSectionP
         page_end=publication.page_end,
         target_words=publication.target_words,
         words=publication.words,
+        unresolved_sentences=publication.unresolved_sentences,
     )
 
 
@@ -2535,6 +2668,7 @@ def _assembled_kind(
     if any(
         item.kind == "verified_subset"
         or item.removed_sentences
+        or item.unresolved_sentences
         or item.status == "empty"
         for item in items
     ):
@@ -2569,10 +2703,12 @@ def finalize_assembled_summary(
     No root editorial is written and nothing is verified here: each section's
     prose was verified against its own source by `finalize_sections`. The
     publication keeps each section's removed sentences, so the audit records
-    every sentence verification dropped. Citations are the source segments the
-    sections cite. When no section has prose to publish, a failure audit is
-    written and `FinalizationVerificationError` is raised, as for a root
-    summary that verification cannot support.
+    every sentence verification dropped. A sentence whose verification did not
+    finish is kept in its section's record as unresolved, and its
+    `verification_incomplete` warning becomes the run's. Citations are the
+    source segments the sections cite. When no section has prose to publish, a
+    failure audit is written and `FinalizationVerificationError` is raised, as
+    for a root summary that verification cannot support.
     """
     assembled = assemble_sections(tree, publications, outline)
     ordered = tuple(publications[node.id] for node in tree.nodes if node.id in publications)
