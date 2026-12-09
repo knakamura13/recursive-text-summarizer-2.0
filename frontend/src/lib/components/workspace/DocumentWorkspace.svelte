@@ -149,9 +149,13 @@
 		});
 	});
 
+	let panel: HTMLDivElement | undefined = $state();
+
 	function onStarted(run: Run) {
 		runs = [run, ...(runs ?? []).filter((item) => item.run_id !== run.run_id)];
 		setQuery({ run: run.run_id, tab: 'status', node: null }, true);
+		// The Start form goes away with the focus it held. The Status panel stays and shows the new Run.
+		panel?.focus();
 	}
 
 	async function stopRun() {
@@ -386,9 +390,11 @@
 						/>
 					</div>
 					<div
+						bind:this={panel}
 						class="panel"
 						class:fill={currentTab === 'tree' || currentTab === 'source'}
 						role="tabpanel"
+						tabindex="-1"
 						id={tabPanelId('doc', currentTab)}
 						aria-labelledby={tabId('doc', currentTab)}
 					>
@@ -600,6 +606,11 @@
 		min-height: 0;
 		overflow-y: auto;
 		overscroll-behavior: contain;
+	}
+
+	/* The panel scrolls, so its focus ring goes inside, where it is not clipped. */
+	.panel:focus-visible {
+		outline-offset: -2px;
 	}
 
 	.panel.fill {

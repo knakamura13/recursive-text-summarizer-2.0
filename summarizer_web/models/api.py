@@ -33,6 +33,8 @@ class Notice(ApiModel):
     code: str
     message: str
     severity: Literal["info", "warning", "error"] = "info"
+    # The RunConfig field the message is about, so a form can show it at that field.
+    field: str | None = None
 
 
 class HealthResponse(ApiModel):

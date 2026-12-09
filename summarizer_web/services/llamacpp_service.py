@@ -16,7 +16,9 @@ from summarizer_web.models.api import LlamaCppHealthResponse
 from summarizer_web.services.settings_service import get_settings
 
 LLAMACPP_TIMEOUT_SECONDS = 5.0
-START_HINT = "Start llama-server or fix its host in Settings."
+# Read on Settings, beside the address field, and in the Run form, whose
+# Provider hint links to Settings, so it names the field and not the page.
+START_HINT = "Start llama-server, or check the llama-server address."
 
 
 def create_provider(host: str) -> LlamaCppProvider:

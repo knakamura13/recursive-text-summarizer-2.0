@@ -193,6 +193,9 @@ def test_health_explains_an_unreachable_server(
     assert body["models"] == [] and body["context_length"] is None
     assert body["message"].startswith(f"llama-server is not reachable at {body['host']}.")
     assert llamacpp_service.START_HINT in body["message"]
+    # Settings shows this message beside the address field, so it must not send the user to Settings.
+    assert "Settings" not in body["message"]
+    assert "llama-server address" in body["message"]
 
 
 # --- preflight -----------------------------------------------------------------------------
@@ -242,7 +245,10 @@ def test_a_window_above_the_slot_context_is_invalid_config(
 
     assert result["ok"] is False
     assert codes(result["errors"]) == ["invalid_config"]
-    assert "16384" in result["errors"][0]["message"]
+    [error] = result["errors"]
+    # The Run form shows it at the Context window field, with the count as Settings writes it.
+    assert error["field"] == "context_window"
+    assert "16,384 tokens per request" in error["message"]
 
 
 def test_a_smaller_configured_window_is_used_as_configured(

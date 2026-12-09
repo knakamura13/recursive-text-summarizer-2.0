@@ -1,7 +1,7 @@
 // Client-side checks and merge patches for RunConfig, mirroring the limits of
 // summarizer_web/models/api.py so forms can explain a bad value before saving.
 import { ApiError } from '$lib/api/client';
-import type { ClearableConfigField, ProviderName, RunConfig, RunConfigPatch } from '$lib/api/types';
+import type { ClearableConfigField, Notice, ProviderName, RunConfig, RunConfigPatch } from '$lib/api/types';
 import { formatCount } from '$lib/format';
 
 export type RunConfigField = keyof RunConfig;
@@ -39,6 +39,44 @@ export const RUN_CONFIG_LIMITS = {
 
 export type NumericRunConfigField = keyof typeof RUN_CONFIG_LIMITS;
 
+/** The fields in the collapsible Advanced section of the run settings, in order. */
+export const ADVANCED_FIELDS = [
+	'context_window',
+	'max_output_tokens',
+	'max_concurrency',
+	'timeout_seconds',
+	'max_retries',
+	'max_repair_passes',
+	'chunk_tokens',
+	'max_merge_children'
+] as const satisfies readonly NumericRunConfigField[];
+
+/** The label of each field the run settings show, as the form writes it. */
+export const FIELD_LABEL: Partial<Record<RunConfigField, string>> = {
+	provider: 'Provider',
+	model: 'Model',
+	openrouter_upstream: 'Upstream provider',
+	target_words: 'Target length (words)',
+	strategy: 'Strategy',
+	verify: 'Verify summary sentences',
+	strict_numbers: 'Keep numbers exactly',
+	strict_names: 'Keep names exactly',
+	preserve_sections: 'Summarize each section too',
+	context_window: 'Context window (tokens)',
+	max_output_tokens: 'Max output tokens',
+	max_concurrency: 'Concurrent model calls',
+	timeout_seconds: 'Timeout (seconds)',
+	max_retries: 'Retries per call',
+	max_repair_passes: 'Repair passes',
+	chunk_tokens: 'Segment size (tokens)',
+	max_merge_children: 'Max summaries per merge'
+};
+
+/** Whether a field sits in the Advanced section, which may be collapsed. */
+export function isAdvancedField(field: string): boolean {
+	return (ADVANCED_FIELDS as readonly string[]).includes(field);
+}
+
 const CLEARABLE: readonly RunConfigField[] = [
 	'context_window',
 	'chunk_tokens',
@@ -61,7 +99,7 @@ export function validateRunConfig(
 	const errors: RunConfigErrors = {};
 	if (options.requireModel && !config.model.trim()) {
 		errors.model =
-			config.provider === 'openrouter' ? 'Enter a model name such as vendor/model.' : 'Choose a model.';
+			config.provider === 'openrouter' ? 'Enter an OpenRouter model ID such as vendor/model.' : 'Choose a model.';
 	}
 	if (
 		config.provider === 'openrouter' &&
@@ -128,6 +166,19 @@ export function runConfigPatch(saved: RunConfig, edited: RunConfig): RunConfigPa
 	}
 	if (clear.length > 0) patch.clear = clear;
 	return Object.keys(patch).length > 0 ? (patch as RunConfigPatch) : null;
+}
+
+/**
+ * Messages from the configuration check that name a field the form shows,
+ * keyed by that field, so they appear at the field and not in a list.
+ */
+export function noticeFieldErrors(notices: readonly Notice[]): RunConfigErrors {
+	const result: RunConfigErrors = {};
+	for (const notice of notices) {
+		const field = notice.field as RunConfigField | null | undefined;
+		if (field && FIELD_LABEL[field] !== undefined && !(field in result)) result[field] = notice.message;
+	}
+	return result;
 }
 
 /**
