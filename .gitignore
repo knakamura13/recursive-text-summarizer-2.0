@@ -10,3 +10,5 @@ frontend/.svelte-kit/
 frontend/build/
 frontend/node_modules/
 summarizer_web/static/
+# Benchmark run outputs (experiments/benchmark/README.md)
+experiments/benchmark/public/runs/

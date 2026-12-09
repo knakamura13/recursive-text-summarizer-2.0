@@ -1,0 +1,20 @@
+{
+  "gao-20-248": {
+    "keypoints_sha256": "caabd3b8ffabace0b65bc2978eeb6d977a382c2fc891a062176acdbe836c33c1",
+    "corpus_sha256": "3397ffbfa1bf7c26786e342b31ff900aaf8c47368554967e58c3ea313d228bab",
+    "key_points": 40,
+    "must": 13
+  },
+  "gao-20-378": {
+    "keypoints_sha256": "3127f3ee478d45ae8eb07eef7018d9c9094dd0c56295a62feead9d6288e5ff43",
+    "corpus_sha256": "2f6da411e8b8c0e3f3ab3274d93a7eeef274b2f0fb555b7c36d1ed5527c8c56b",
+    "key_points": 25,
+    "must": 9
+  },
+  "gao-20-470": {
+    "keypoints_sha256": "ba13b25211e8de66160a439aa86fa829104196bdc4486fabb81cdc7b0646010b",
+    "corpus_sha256": "364df638ae639e4f49baf72555919e05b6cc0cb273623400c519721970cce9df",
+    "key_points": 33,
+    "must": 12
+  }
+}
