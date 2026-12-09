@@ -7,6 +7,8 @@
 :root {
 	--color-bg: #f5f2eb;
 	--color-surface: #ece7dc;
+	/* A plain or ghost button held down: one step darker than its hover. */
+	--color-surface-pressed: #e0d9cb;
 	--color-surface-elevated: #fffdf8;
 	--color-border: #ddd6c8;
 	/* Control outlines (inputs, buttons): 3:1 against the paper. */
@@ -20,6 +22,8 @@
 	/* Primary actions are set in ink. */
 	--color-ink: #26221d;
 	--color-ink-hover: #3b352d;
+	/* Held down, ink goes darker than at rest, so press reads apart from hover. */
+	--color-ink-pressed: #12100d;
 
 	/* The red pencil: current location, brand mark, selection. */
 	--color-accent: #a3372b;
@@ -38,7 +42,10 @@
 	--color-highlight: #f8e08e;
 
 	--color-danger: #b0392b;
+	--color-danger-hover: #932e22;
+	--color-danger-pressed: #78251b;
 	--color-danger-soft: #f8e5e1;
+	--color-danger-soft-pressed: #f0d1ca;
 	--color-danger-border: #e3b2a9;
 
 	--color-info: #3c5878;

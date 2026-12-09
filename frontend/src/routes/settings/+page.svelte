@@ -166,7 +166,7 @@
 </script>
 
 <svelte:head>
-	<title>Settings · Recursive Summarizer</title>
+	<title>Settings | Recursive Summarizer</title>
 </svelte:head>
 
 <div class="settings">

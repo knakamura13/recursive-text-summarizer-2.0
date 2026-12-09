@@ -5,7 +5,7 @@
 </script>
 
 <svelte:head>
-	<title>{notFound ? 'Page not found' : 'Error'} · Recursive Summarizer</title>
+	<title>{notFound ? 'Page not found' : 'Error'} | Recursive Summarizer</title>
 </svelte:head>
 
 <section class="error-page">
