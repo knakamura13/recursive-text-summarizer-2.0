@@ -14,6 +14,7 @@ from pathlib import Path
 from typing import Any, Protocol, runtime_checkable
 from urllib.parse import urlsplit
 
+import httpx
 import tiktoken
 from tiktoken.core import Encoding
 
@@ -637,12 +638,100 @@ class ConservativeUtf8TokenCounter:
         return floor
 
 
+# Text tokenized once to fingerprint a llama-server's tokenizer: words, digits,
+# punctuation, accents, CJK, a chat-template marker and whitespace runs, so two
+# tokenizers that count differently are very unlikely to give the same tokens.
+_LLAMA_SERVER_PROBE = (
+    "The quick brown fox re-fits 1,234.56 models: na\u00efve caf\u00e9, "
+    "\u65e5\u672c\u8a9e, <|im_end|> [INST]\n\t  end."
+)
+_LLAMA_SERVER_TOKENIZE_TIMEOUT_SECONDS = 60.0
+
+
+class LlamaServerTokenCounter:
+    """Count exactly with the tokenizer of a running llama-server.
+
+    Counting goes through its `/tokenize` endpoint without the start token, so
+    the count is the server's own and needs no fingerprint list: unlike a model
+    file read locally, there is no second tokenizer to drift from. Special-token
+    text such as ``<|im_end|>`` is parsed as the server parses a chat prompt.
+    The chat template is not counted and falls to the schema term and the
+    safety margin, as for Ollama.
+
+    The identity is a hash of the tokens of a fixed probe text, so it changes
+    when the server's tokenizer does and not when the model file moves.
+    """
+
+    def __init__(self, client: httpx.Client) -> None:
+        self._client = client
+        self._identity = "llama-server:" + hashlib.sha256(
+            json.dumps(self._tokens(_LLAMA_SERVER_PROBE)).encode("ascii")
+        ).hexdigest()[:16]
+
+    @classmethod
+    def for_host(
+        cls,
+        host: str,
+        *,
+        client_factory: Callable[..., httpx.Client] | None = None,
+    ) -> LlamaServerTokenCounter:
+        factory = client_factory or httpx.Client
+        return cls(factory(base_url=host, follow_redirects=False))
+
+    @property
+    def identity(self) -> str:
+        return self._identity
+
+    @property
+    def exact(self) -> bool:
+        return True
+
+    @property
+    def monotonic(self) -> bool:
+        return False
+
+    def count(self, text: str) -> int:
+        return len(self._tokens(text))
+
+    def fitting_prefix(self, text: str, start: int, end: int, max_tokens: int) -> int:
+        """Same contract as `TiktokenCounter.fitting_prefix`."""
+        return _search_prefix(self.count, text, start, end, max_tokens)
+
+    def fitting_suffix(self, text: str, floor: int, end: int, max_tokens: int) -> int:
+        """Same contract as `TiktokenCounter.fitting_suffix`."""
+        return _search_suffix(self.count, text, floor, end, max_tokens)
+
+    def _tokens(self, text: str) -> list[int]:
+        try:
+            response = self._client.post(
+                "/tokenize",
+                json={"content": text, "add_special": False},
+                timeout=_LLAMA_SERVER_TOKENIZE_TIMEOUT_SECONDS,
+            )
+        except httpx.HTTPError as error:
+            raise TokenAccountingError("llama-server /tokenize could not be reached") from error
+        if response.status_code != 200:
+            raise TokenAccountingError(
+                f"llama-server /tokenize failed (status {response.status_code})"
+            )
+        try:
+            tokens = response.json()["tokens"]
+        except (ValueError, KeyError, TypeError) as error:
+            raise TokenAccountingError("llama-server /tokenize returned a malformed body") from error
+        if not isinstance(tokens, list) or not all(
+            isinstance(token, int) and not isinstance(token, bool) for token in tokens
+        ):
+            raise TokenAccountingError("llama-server /tokenize returned a malformed body")
+        return tokens
+
+
 def resolve_token_counter(
     *,
     provider: str,
     model: str,
     encoding_name: str | None = None,
     ollama_host: str | None = None,
+    llamacpp_host: str | None = None,
 ) -> TokenCounter:
     """Resolve a counter without constructing or calling a model provider.
 
@@ -652,7 +741,9 @@ def resolve_token_counter(
     For an Ollama host on this machine, the model's own tokenizer is read from
     its local model file when that tokenizer has been checked against Ollama.
     Any other Ollama model or host falls back to the conservative byte count.
-    Once constructed, counter calls perform local encoding only.
+    Once constructed, counter calls perform local encoding only, except for a
+    llama-server, whose own `/tokenize` endpoint counts; a server that cannot
+    be reached falls back to the byte count.
 
     A model in the tensor layout has no model file, so its tokenizer.json layer
     is used instead, and only once its tokenizer is in
@@ -669,6 +760,13 @@ def resolve_token_counter(
         return ConservativeUtf8TokenCounter(identity=OPENROUTER_COUNTER_IDENTITY)
     if provider.strip().lower() == "ollama":
         return _local_ollama_counter(model, ollama_host)
+    if provider.strip().lower() == "llamacpp":
+        if not llamacpp_host:
+            return ConservativeUtf8TokenCounter(reason="no llama-server host was given")
+        try:
+            return LlamaServerTokenCounter.for_host(llamacpp_host)
+        except TokenAccountingError as error:
+            return ConservativeUtf8TokenCounter(reason=str(error))
     return ConservativeUtf8TokenCounter()
 
 

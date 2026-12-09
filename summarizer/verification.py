@@ -22,6 +22,7 @@ from pydantic import (
     field_validator,
 )
 
+from summarizer.config import LOCAL_SCHEMA_PROVIDERS, PROVIDER_NAMES, ProviderName
 from summarizer.grounding import SourcePassage, serialize_source_passage
 from summarizer.ingestion import PAGE_MARKER
 from summarizer.leaf import _describe, _extract_json_object, _sanitize
@@ -100,7 +101,7 @@ class VerificationRuntime:
     model: str
     timeout_seconds: float
     context_window_tokens: int
-    provider_identity: Literal["openai", "ollama", "openrouter"] = "openai"
+    provider_identity: ProviderName = "openai"
 
     def __post_init__(self) -> None:
         if not self.model.strip():
@@ -109,8 +110,8 @@ class VerificationRuntime:
             raise ValueError("timeout_seconds must be positive")
         if self.context_window_tokens <= 0:
             raise ValueError("context_window_tokens must be positive")
-        if self.provider_identity not in ("openai", "ollama", "openrouter"):
-            raise ValueError("provider_identity must be openai, ollama or openrouter")
+        if self.provider_identity not in PROVIDER_NAMES:
+            raise ValueError("provider_identity must be openai, ollama, openrouter or llamacpp")
 
 
 @dataclass(frozen=True)
@@ -1458,7 +1459,7 @@ def build_classification_request(
         {"claims": payload_claims}, separators=(",", ":"), sort_keys=True
     )
     schema = _FindingResponse.model_json_schema()
-    if runtime.provider_identity == "ollama":
+    if runtime.provider_identity in LOCAL_SCHEMA_PROVIDERS:
         findings_schema = schema["properties"]["findings"]
         findings_schema["minItems"] = len(claims)
         findings_schema["maxItems"] = len(claims)

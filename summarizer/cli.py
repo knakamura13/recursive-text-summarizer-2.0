@@ -23,6 +23,7 @@ from summarizer.ingestion import read_source
 from summarizer.pipeline import PipelineConfig, run_pipeline
 from summarizer.providers.base import ContextWindowProvider, ModelProvider, ProviderError
 from summarizer.providers.openai import OpenAIProvider
+from summarizer.providers.llamacpp import DEFAULT_LLAMACPP_HOST, LlamaCppProvider
 from summarizer.providers.ollama import OllamaProvider
 from summarizer.providers.openrouter import OpenRouterProvider
 from summarizer.providers.retrying import RetryingProvider
@@ -56,9 +57,12 @@ def build_provider(
     openai_factory: Callable[..., ModelProvider] = OpenAIProvider,
     ollama_factory: Callable[..., ModelProvider] = OllamaProvider,
     openrouter_factory: Callable[..., ModelProvider] = OpenRouterProvider,
+    llamacpp_factory: Callable[..., ModelProvider] = LlamaCppProvider,
 ) -> ModelProvider:
     if config.provider == "ollama":
         return ollama_factory(host=config.ollama_host)
+    if config.provider == "llamacpp":
+        return llamacpp_factory(host=config.llamacpp_host)
     if config.provider == "openrouter":
         return openrouter_factory(upstream=config.openrouter_upstream)
     return openai_factory()
@@ -67,7 +71,10 @@ def build_provider(
 def build_counter(config: AppConfig) -> TokenCounter:
     """Resolve the provider's local token accounting boundary."""
     return resolve_token_counter(
-        provider=config.provider, model=config.model, ollama_host=config.ollama_host
+        provider=config.provider,
+        model=config.model,
+        ollama_host=config.ollama_host,
+        llamacpp_host=config.llamacpp_host,
     )
 
 
@@ -80,13 +87,19 @@ def _parser() -> argparse.ArgumentParser:
         default=None,
         help=(
             f"model name; defaults to {DEFAULT_MODEL}, and is required for "
-            "--provider openrouter, whose names look like vendor/model"
+            "--provider openrouter, whose names look like vendor/model, and for "
+            "--provider llamacpp, where it must be the name llama-server serves"
         ),
     )
     parser.add_argument(
-        "--provider", choices=("openai", "ollama", "openrouter"), default="openai"
+        "--provider", choices=("openai", "ollama", "openrouter", "llamacpp"), default="openai"
     )
     parser.add_argument("--ollama-host", default="http://localhost:11434")
+    parser.add_argument(
+        "--llamacpp-host",
+        default=DEFAULT_LLAMACPP_HOST,
+        help="with --provider llamacpp, the llama-server to send requests to",
+    )
     parser.add_argument(
         "--openrouter-upstream",
         default="",
@@ -189,6 +202,8 @@ def parse_args(argv: list[str] | None = None) -> ParsedConfig:
                 # The default is an OpenAI name, which OpenRouter would take
                 # for a different model or reject.
                 raise ValueError("--model is required with --provider openrouter")
+            if args.provider == "llamacpp":
+                raise ValueError("--model is required with --provider llamacpp")
             args.model = DEFAULT_MODEL
         app = AppConfig(
             input_path=args.input,
@@ -198,6 +213,7 @@ def parse_args(argv: list[str] | None = None) -> ParsedConfig:
             ollama_host=args.ollama_host if args.provider == "ollama" else "",
             timeout_seconds=args.timeout,
             openrouter_upstream=args.openrouter_upstream,
+            llamacpp_host=args.llamacpp_host if args.provider == "llamacpp" else "",
         )
         retry = RetryPolicy(max_attempts=args.max_retries)
         strategy = StrategyConfig(

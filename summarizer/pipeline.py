@@ -21,7 +21,13 @@ from summarizer.budget import (
 )
 from summarizer.cache import CacheStore
 from summarizer.checkpoint import CheckpointStore, RunPlan
-from summarizer.config import AppConfig, CacheConfig, ReliabilityConfig, StrategyConfig
+from summarizer.config import (
+    LOCAL_SCHEMA_PROVIDERS,
+    AppConfig,
+    CacheConfig,
+    ReliabilityConfig,
+    StrategyConfig,
+)
 from summarizer.direct import DIRECT_NODE_ID, summarize_direct, whole_document_segment
 from summarizer.finalization import (
     FinalizationResult,
@@ -309,11 +315,17 @@ def _app_audit_configuration(app: AppConfig) -> dict[str, object]:
     values = asdict(app)
     if not app.openrouter_upstream:
         del values["openrouter_upstream"]
+    if not app.llamacpp_host:
+        del values["llamacpp_host"]
     return values
 
 
 def _provider_schema_reserve(app: AppConfig) -> int:
-    return MAX_PROVIDER_SUMMARY_SCHEMA_JSON_BYTES if app.provider == "ollama" else 0
+    return (
+        MAX_PROVIDER_SUMMARY_SCHEMA_JSON_BYTES
+        if app.provider in LOCAL_SCHEMA_PROVIDERS
+        else 0
+    )
 
 
 def _segment_infos(segments: Sequence[SourceSegment]) -> tuple[SegmentInfo, ...]:
@@ -474,6 +486,7 @@ def run_pipeline(
             model=app.model,
             ollama_host=app.ollama_host,
             openrouter_upstream=app.openrouter_upstream,
+            llamacpp_host=app.llamacpp_host,
             counter_identity=counter.identity,
             counter_exact=counter.exact,
             context_window_tokens=report.context_window_tokens,
@@ -745,6 +758,11 @@ def _run_pipeline(
             openrouter_upstream=(
                 coordinator.openrouter_upstream
                 if verifier_runtime.provider_identity == "openrouter"
+                else ""
+            ),
+            llamacpp_host=(
+                coordinator.llamacpp_host
+                if verifier_runtime.provider_identity == "llamacpp"
                 else ""
             ),
             counter_identity=verifier_runtime.counter.identity,

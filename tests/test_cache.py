@@ -503,6 +503,37 @@ def test_descriptor_rejects_inconsistent_openrouter_identity(
         _descriptor(**overrides)
 
 
+def test_descriptor_keys_a_llamacpp_run_on_its_host_and_leaves_other_keys_alone() -> None:
+    llamacpp = {
+        "provider": "llamacpp",
+        "model": "qwen4-35b-a3b-ud-iq2-m",
+        "counter_identity": "llama-server:01f72707b5ca93ba",
+    }
+    one = _descriptor(**llamacpp, llamacpp_host="http://127.0.0.1:8080")
+    two = _descriptor(**llamacpp, llamacpp_host="http://127.0.0.1:8090")
+
+    assert one.key != two.key
+    assert "llamacpp_host" not in _descriptor().canonical_value()
+
+    from summarizer.cache import _descriptor_invalidation_reasons
+
+    assert "model_changed" in _descriptor_invalidation_reasons(one, two)
+
+
+@pytest.mark.parametrize(
+    "overrides",
+    [
+        {"provider": "llamacpp"},
+        {"provider": "llamacpp", "llamacpp_host": "http://user:pass@127.0.0.1:8080"},
+        {"provider": "openai", "llamacpp_host": "http://127.0.0.1:8080"},
+        {"provider": "llamacpp", "llamacpp_host": "http://127.0.0.1:8080", "ollama_host": "http://h:1"},
+    ],
+)
+def test_descriptor_rejects_inconsistent_llamacpp_identity(overrides: dict[str, object]) -> None:
+    with pytest.raises(ValueError):
+        _descriptor(**overrides)
+
+
 def test_a_pinned_upstream_change_is_reported_as_a_model_change() -> None:
     previous = _descriptor(provider="openrouter", openrouter_upstream="deepinfra")
     current = _descriptor(provider="openrouter", openrouter_upstream="together")

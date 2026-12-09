@@ -8,8 +8,11 @@ from typing import Literal
 
 from summarizer.safety import redact_text
 
-ProviderName = Literal["openai", "ollama", "openrouter"]
-PROVIDER_NAMES: tuple[str, ...] = ("openai", "ollama", "openrouter")
+ProviderName = Literal["openai", "ollama", "openrouter", "llamacpp"]
+PROVIDER_NAMES: tuple[str, ...] = ("openai", "ollama", "openrouter", "llamacpp")
+# Providers that decode locally under a grammar built from the whole JSON
+# schema, so their requests carry the stricter local schema and its reserve.
+LOCAL_SCHEMA_PROVIDERS: frozenset[str] = frozenset({"ollama", "llamacpp"})
 
 # An OpenRouter upstream provider slug, optionally with an endpoint variant, as
 # in `deepinfra` or `deepinfra/turbo`. Kept strict because the value is sent in
@@ -95,6 +98,7 @@ class AppConfig:
     ollama_host: str = ""
     # Appended last because this record is constructed positionally in tests.
     openrouter_upstream: str = ""
+    llamacpp_host: str = ""
 
     def __post_init__(self) -> None:
         if self.input_path == Path("."):
@@ -113,9 +117,13 @@ class AppConfig:
                 "three path segments and one :variant tag"
             )
         if self.provider not in PROVIDER_NAMES:
-            raise ValueError("provider must be openai, ollama or openrouter")
+            raise ValueError("provider must be openai, ollama, openrouter or llamacpp")
         if self.provider == "ollama" and not self.ollama_host.strip():
             raise ValueError("ollama_host must not be empty for ollama provider")
+        if self.provider == "llamacpp" and not self.llamacpp_host.strip():
+            raise ValueError("llamacpp_host must not be empty for llamacpp provider")
+        if self.llamacpp_host and self.provider != "llamacpp":
+            raise ValueError("llamacpp_host is only valid for the llamacpp provider")
         if normalize_openrouter_upstream(self.openrouter_upstream) != (
             self.openrouter_upstream
         ):

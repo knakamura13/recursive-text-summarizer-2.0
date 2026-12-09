@@ -72,7 +72,7 @@ from summarizer.compression import compression_draft_schema  # noqa: E402
 from summarizer.config import StrategyConfig  # noqa: E402
 from summarizer.editorial import final_draft_schema  # noqa: E402
 from summarizer.leaf import build_leaf_request  # noqa: E402
-from summarizer.providers.ollama import _local_response_schema  # noqa: E402
+from summarizer.providers.local_schema import local_response_schema  # noqa: E402
 from summarizer.segmentation import BoundaryKind, SourceSegment  # noqa: E402
 from summarizer.summaries import (  # noqa: E402
     MAX_PROVIDER_SUMMARY_SCHEMA_JSON_BYTES,
@@ -222,7 +222,7 @@ def _leaf_probe(name: str, segment_id: str, passage: str, counter: TokenCounter,
         boundary_kind=BoundaryKind.PARAGRAPH,
     )
     request = build_leaf_request(segment, model=model, timeout_seconds=1)
-    return Probe(name, "clean", request.instructions, request.input_text, _local_response_schema(request))
+    return Probe(name, "clean", request.instructions, request.input_text, local_response_schema(request, provider_label="Ollama"))
 
 
 def long_probes(counter: TokenCounter, model: str, documents: Path = DEFAULT_DOCUMENTS) -> list[Probe]:

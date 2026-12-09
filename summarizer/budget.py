@@ -5,7 +5,7 @@ from dataclasses import dataclass, replace
 from enum import Enum
 from typing import Literal
 
-from summarizer.config import StrategyConfig, StrategyName
+from summarizer.config import LOCAL_SCHEMA_PROVIDERS, StrategyConfig, StrategyName
 from summarizer.ingestion import SourceDocument
 from summarizer.leaf import build_leaf_request
 from summarizer.providers.base import GenerationRequest
@@ -581,7 +581,7 @@ def select_strategy(
         with_overlap=False,
         provider_schema_reserve=(
             MAX_PROVIDER_SUMMARY_SCHEMA_JSON_BYTES
-            if provider.strip().lower() == "ollama"
+            if provider.strip().lower() in LOCAL_SCHEMA_PROVIDERS
             else 0
         ),
     )
