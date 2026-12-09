@@ -20,7 +20,7 @@ from summarizer.config import StrategyConfig
 from summarizer.grounding import GroundingPolicy
 from summarizer.hierarchy import build_hierarchy
 from summarizer.providers.base import GenerationRequest, GenerationResult, OutputLimitError
-from summarizer.runtime.observers import ItemFailedError
+from summarizer.runtime.observers import ItemFailedError, PipelineStopped, RuntimeObserver
 from summarizer.segmentation import CacheCoordinator
 from summarizer.summaries import SummaryNode
 
@@ -93,7 +93,12 @@ def _leaves(count: int) -> list[SummaryNode]:
     ]
 
 
-def _build(count: int, provider: CuttingProvider, coordinator: CacheCoordinator | None = None):
+def _build(
+    count: int,
+    provider: CuttingProvider,
+    coordinator: CacheCoordinator | None = None,
+    observer: RuntimeObserver | None = None,
+):
     return build_hierarchy(
         _leaves(count),
         provider,
@@ -116,6 +121,7 @@ def _build(count: int, provider: CuttingProvider, coordinator: CacheCoordinator 
         max_merge_children=None,
         grounding_policy=GroundingPolicy(max_tokens=1_000),
         coordinator=coordinator,
+        observer=observer,
     )
 
 
@@ -171,6 +177,15 @@ def test_a_half_that_is_still_cut_off_is_split_again() -> None:
         [3],
     ]
     assert root.summary.summary == "Merged 1. Merged 2. Merged 3."
+
+
+def test_a_stop_requested_during_a_cut_off_merge_merges_no_half() -> None:
+    provider = CuttingProvider(max_children=2)
+
+    with pytest.raises(PipelineStopped):
+        _build(4, provider, observer=RuntimeObserver(should_stop=lambda: bool(provider.requests)))
+
+    assert [_children(request) for request in provider.requests] == [[1, 2, 3, 4]]
 
 
 def test_a_single_child_cut_off_fails_the_merge_as_before() -> None:

@@ -1123,9 +1123,10 @@ def _merge_children(
             )
         )
         middle = len(positions) // 2
-        return combine_split_nodes(
-            [
-                _merge_children(prepared, half, provider, item, observer)
-                for half in (positions[:middle], positions[middle:])
-            ]
-        )
+        merged = []
+        for half in (positions[:middle], positions[middle:]):
+            # A half is a new first request, which `generate_observed` does
+            # not check for a stop, so a stopped run would keep merging.
+            observer.raise_if_stopped(f"before merging part of {item.work_id}")
+            merged.append(_merge_children(prepared, half, provider, item, observer))
+        return combine_split_nodes(merged)

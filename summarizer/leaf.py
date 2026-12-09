@@ -426,8 +426,12 @@ def extract_leaf(
                 message="the answer reached the output limit, so its source is split in two",
             )
         )
-        return combine_split_nodes(
-            [
+        extracted = []
+        for part in parts:
+            # A part is a new first request, which `generate_observed` does
+            # not check for a stop, so a stopped run would keep extracting.
+            observer.raise_if_stopped(f"before extracting part of {item.work_id}")
+            extracted.append(
                 extract_leaf(
                     part,
                     build_request,
@@ -436,9 +440,8 @@ def extract_leaf(
                     observer,
                     splits_left=splits_left - 1,
                 )
-                for part in parts
-            ]
-        )
+            )
+        return combine_split_nodes(extracted)
 
 
 def build_leaf_request(
