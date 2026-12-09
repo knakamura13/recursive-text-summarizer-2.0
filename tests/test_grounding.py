@@ -170,6 +170,24 @@ def test_counts_separators_between_selected_source_blocks() -> None:
         )
 
 
+def test_a_later_mandatory_passage_reports_its_own_cost_and_the_running_total() -> None:
+    # S000004 (54 characters) fits the reserve alone. S000003 costs 50 on its
+    # own, and with the newline between them the two passages total 105.
+    with pytest.raises(BudgetError) as raised:
+        select_source_passages(
+            (child(),),
+            source=SOURCE,
+            counter=CharacterCounter(),
+            policy=GroundingPolicy(max_tokens=100),
+        )
+
+    assert str(raised.value) == (
+        "grounding reserve of 100 tokens cannot hold mandatory source passage "
+        "S000003, which costs 50 tokens on its own: with it, the 2 passages "
+        "selected so far total 105 tokens"
+    )
+
+
 def test_empty_selection_reports_reserve_and_smallest_candidate() -> None:
     source = {
         "S000001": "x" * 30,
