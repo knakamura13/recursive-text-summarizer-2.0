@@ -91,6 +91,15 @@ MIGRATIONS: tuple[tuple[int, tuple[str, ...]], ...] = (
             "ALTER TABLE node_projections ADD COLUMN section_json TEXT",
         ),
     ),
+    (
+        5,
+        (
+            # Attempts: the model call paces an ended Attempt measured, as a
+            # JSON list of CallPace, kept when Resume clears the Run's
+            # snapshot. NULL when the Attempt timed no call.
+            "ALTER TABLE run_attempts ADD COLUMN call_paces_json TEXT",
+        ),
+    ),
 )
 
 LATEST_VERSION = MIGRATIONS[-1][0]

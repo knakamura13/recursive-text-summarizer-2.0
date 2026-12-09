@@ -2,10 +2,21 @@
 	import ProgressBar from '$lib/components/common/ProgressBar.svelte';
 	import StateBadge from '$lib/components/common/StateBadge.svelte';
 	import type { Run, RunProgress, StageName } from '$lib/api/types';
-	import { formatDuration, formatEta, formatRelativeTime, stageLabel } from '$lib/format';
+	import { formatDuration, formatEta, stageLabel } from '$lib/format';
 	import { isActiveRunState } from '$lib/stores/runStream.svelte';
 	import { ticker } from './clock.svelte';
-	import { activeStageBar, describeConfig, liveElapsed, liveEta, reaskNote, stageRows, STAGE_ORDER } from './runDisplay';
+	import {
+		activeStageBar,
+		attemptLine,
+		describeConfig,
+		failureWhere,
+		liveElapsed,
+		liveEta,
+		reaskNote,
+		stageRows,
+		STAGE_ORDER,
+		totalSeconds
+	} from './runDisplay';
 
 	interface Props {
 		run: Run;
@@ -23,13 +34,9 @@
 		return Date.now();
 	});
 	const elapsed = $derived(liveElapsed(progress?.elapsed_seconds ?? null, progressAt, now, live && run.state !== 'queued'));
+	const total = $derived(totalSeconds(progress, elapsed));
 	const eta = $derived(run.state === 'running' ? liveEta(progress?.eta_seconds ?? null, progressAt, now, true) : null);
-	// A completed Run never ran its pending stages (verification off): show them as skipped.
-	const rows = $derived(
-		stageRows(progress).map((row) =>
-			run.state === 'completed' && row.state === 'pending' ? { ...row, state: 'skipped' as const } : row
-		)
-	);
+	const rows = $derived(stageRows(progress, run.state));
 	const bar = $derived(live ? activeStageBar(progress) : null);
 	const items = $derived(live ? (progress?.current_items ?? []) : []);
 	const failureStage = $derived(
@@ -37,6 +44,7 @@
 			? stageLabel(run.failure.stage as StageName)
 			: run.failure?.stage
 	);
+	const where = $derived(run.failure ? failureWhere(failureStage, run.failure.item) : null);
 	const stageSummary = $derived.by(() => {
 		if (run.state === 'queued') return 'Waiting for the worker to start this Run.';
 		if (run.state === 'stopping') return 'Stopping: finished work is kept.';
@@ -49,9 +57,7 @@
 <section class="run-status" aria-label="Run status">
 	<header class="head">
 		<StateBadge state={run.state} />
-		<span class="meta">
-			Attempt {run.attempt?.attempt_number ?? run.attempt_count}{#if run.selected_strategy}{` · ${run.selected_strategy}`}{/if} · started {formatRelativeTime(run.created_at, wallNow)}
-		</span>
+		<span class="meta" data-testid="run-attempt">{attemptLine(run, wallNow)}</span>
 	</header>
 
 	<p class="config">{describeConfig(run.config)}</p>
@@ -73,8 +79,14 @@
 		<dl class="times">
 			{#if elapsed !== null}
 				<div>
-					<dt>Elapsed</dt>
+					<dt>{total !== null ? 'This Attempt' : 'Elapsed'}</dt>
 					<dd data-testid="run-elapsed">{formatDuration(elapsed)}</dd>
+				</div>
+			{/if}
+			{#if total !== null}
+				<div>
+					<dt>All Attempts</dt>
+					<dd data-testid="run-total">{formatDuration(total)}</dd>
 				</div>
 			{/if}
 			{#if run.state === 'running'}
@@ -96,8 +108,8 @@
 				<div class="step-body">
 					<p class="step-title">
 						<span class="step-label">{row.label}</span>
-						<span class="visually-hidden">({row.state})</span>
-						{#if row.state === 'skipped'}<span class="step-state">skipped</span>{/if}
+						<span class="visually-hidden">({row.stateText})</span>
+						{#if row.state === 'skipped' || row.state === 'ended'}<span class="step-state" aria-hidden="true">{row.stateText}</span>{/if}
 						{#if row.counts && row.state !== 'pending'}<span class="step-counts">{row.counts}</span>{/if}
 					</p>
 					{#if row.state !== 'pending'}
@@ -134,10 +146,8 @@
 				{run.state === 'interrupted' ? 'The Run was interrupted' : run.state === 'failed' ? 'The Run failed' : 'Last Attempt ended with an error'}
 			</h3>
 			<p class="failure-message">{run.failure.message}</p>
-			{#if run.failure.item || failureStage}
-				<p class="failure-where">
-					{#if failureStage}Stage: {failureStage}{/if}{#if failureStage && run.failure.item}{' · '}{/if}{#if run.failure.item}Item: {run.failure.item}{/if}
-				</p>
+			{#if where}
+				<p class="failure-where">{where}</p>
 			{/if}
 			{#if run.failure.hint}
 				<p class="failure-hint">{run.failure.hint}</p>
@@ -150,7 +160,7 @@
 			{/if}
 		</div>
 	{:else if run.state === 'stopped'}
-		<p class="note">Stopped. Finished work is kept; Resume continues with what is left.</p>
+		<p class="note">Stopped. Finished work is kept, and Resume continues with what is left.</p>
 	{:else if run.state === 'interrupted'}
 		<p class="note">The application stopped during this Run. Resume continues with what is left.</p>
 	{/if}
@@ -262,6 +272,10 @@
 
 	.step-skipped .marker {
 		border-style: dashed;
+	}
+
+	.step-ended .marker {
+		border-color: var(--color-amber);
 	}
 
 	.step-body {

@@ -3,6 +3,7 @@
 	import type { Run } from '$lib/api/types';
 	import { formatEta, runStateLabel, stageLabel } from '$lib/format';
 	import { activity } from '$lib/stores/activity.svelte';
+	import { runAnnouncement } from '$lib/components/workspace/runDisplay';
 	import { imports } from '$lib/stores/imports.svelte';
 
 	const run = $derived(activity.activeRun);
@@ -31,7 +32,7 @@
 			: '/'
 	);
 	// Announce state changes only; counts and ETA change too often to read aloud.
-	const announcement = $derived(run ? `Run ${runStateLabel(run.state)}: ${run.document_title}` : '');
+	const announcement = $derived(run ? runAnnouncement(run.state, run.document_title) : '');
 </script>
 
 <header class="app-header">

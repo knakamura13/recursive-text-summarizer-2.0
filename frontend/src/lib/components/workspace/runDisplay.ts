@@ -1,7 +1,16 @@
 // Pure helpers that turn a Run's progress snapshot into what the status panel shows.
-import { formatCount, formatPages, stageLabel } from '$lib/format';
+import { formatCount, formatPages, formatRelativeTime, runStateLabel, stageLabel } from '$lib/format';
 import { PROVIDER_LABEL } from '$lib/runConfig';
-import type { CurrentItem, RunConfig, RunProgress, StageName, StageProgress } from '$lib/api/types';
+import type {
+	CurrentItem,
+	Run,
+	RunConfig,
+	RunProgress,
+	RunState,
+	StageName,
+	StageProgress,
+	StrategyName
+} from '$lib/api/types';
 
 /** Stage order of the pipeline, used when the server has not sent stage rows yet. */
 export const STAGE_ORDER: readonly StageName[] = [
@@ -32,10 +41,26 @@ export function liveEta(eta: number | null, receivedAt: number, now: number, liv
 	return live ? Math.max(0, eta - Math.max(0, now - receivedAt) / 1000) : eta;
 }
 
+/** Strategy names as UI text shows them. */
+export const STRATEGY_LABEL: Record<StrategyName, string> = {
+	auto: 'Automatic',
+	direct: 'Direct',
+	hierarchical: 'Hierarchical'
+};
+
+export function strategyLabel(strategy: string): string {
+	return STRATEGY_LABEL[strategy as StrategyName] ?? strategy;
+}
+
+/** A stage that was in progress when its Attempt stopped, failed or was interrupted is "ended". */
+export type StageRowState = StageProgress['state'] | 'ended';
+
 export interface StageRow {
 	stage: StageName;
 	label: string;
-	state: StageProgress['state'];
+	state: StageRowState;
+	/** The state as words for screen readers: "active", "stopped here". */
+	stateText: string;
 	/** "12 of 40 segments" style count, when the stage has one. */
 	counts: string | null;
 	/** Extra lines: stage detail, reused/failed counts, per-level merge progress. */
@@ -46,8 +71,18 @@ function countText(done: number, total: number | null, noun: string): string {
 	return total === null ? `${formatCount(done)} ${noun}` : `${formatCount(done)} of ${formatCount(total)} ${noun}`;
 }
 
-/** Stepper rows with counts and details for every stage. */
-export function stageRows(progress: RunProgress | null): StageRow[] {
+const ENDED_TEXT: Partial<Record<RunState, string>> = {
+	stopped: 'stopped here',
+	failed: 'failed here',
+	interrupted: 'interrupted here'
+};
+
+/**
+ * Stepper rows with counts and details for every stage. With the Run's state, a finished Run
+ * shows no stage as active: the stage its Attempt ended in reads "stopped here" (or failed,
+ * interrupted), and a completed Run's stages that never ran read as skipped.
+ */
+export function stageRows(progress: RunProgress | null, runState?: RunState): StageRow[] {
 	const byStage = new Map((progress?.stages ?? []).map((row) => [row.stage, row]));
 	return STAGE_ORDER.map((stage) => {
 		const row = byStage.get(stage);
@@ -58,8 +93,8 @@ export function stageRows(progress: RunProgress | null): StageRow[] {
 			row && row.completed !== null ? countText(row.completed, row.total, noun) : null;
 		switch (stage) {
 			case 'preparing':
-				if (row?.detail === 'direct') notes.push('Strategy: direct (one pass over the whole Document)');
-				else if (row?.detail === 'hierarchical') notes.push('Strategy: hierarchical (segments, then merges)');
+				if (row?.detail === 'direct') notes.push('Strategy: Direct (one pass over the whole Document)');
+				else if (row?.detail === 'hierarchical') notes.push('Strategy: Hierarchical (segments, then merges)');
 				else if (row?.detail) notes.push(row.detail);
 				break;
 			case 'summarizing': {
@@ -92,11 +127,19 @@ export function stageRows(progress: RunProgress | null): StageRow[] {
 				if (row?.detail) notes.push(row.detail);
 				break;
 			}
+			case 'segmenting':
+				counts = stageCount('segments');
+				if (row?.detail) notes.push(row.detail);
+				break;
 			default:
-				counts = stageCount('items');
+				// Writing and publishing have no count of their own.
 				if (row?.detail) notes.push(row.detail);
 		}
-		return { stage, label: stageLabel(stage), state, counts, notes };
+		let shown: StageRowState = state;
+		if (runState === 'completed' && state === 'pending') shown = 'skipped';
+		else if (runState && ENDED_TEXT[runState] && state === 'active') shown = 'ended';
+		const stateText = shown === 'ended' ? (ENDED_TEXT[runState as RunState] ?? 'ended') : shown;
+		return { stage, label: stageLabel(stage), state: shown, stateText, counts, notes };
 	});
 }
 
@@ -133,10 +176,59 @@ export function describeConfig(config: RunConfig): string {
 	const parts = [
 		`${config.model || 'no model'} on ${provider}`,
 		`${formatCount(config.target_words)} words`,
-		config.strategy === 'auto' ? 'auto strategy' : config.strategy,
+		`${strategyLabel(config.strategy)} strategy`,
 		config.verify ? 'verified' : 'not verified'
 	];
-	return parts.join(' · ');
+	return parts.join(', ');
+}
+
+function isLive(state: RunState): boolean {
+	return state === 'queued' || state === 'running' || state === 'stopping';
+}
+
+/**
+ * The one time a Run shows wherever it appears: when its current Attempt started while it is
+ * live, when that Attempt ended once it is not, and its creation time before any Attempt.
+ */
+export function runTimeLabel(run: Run, now: number = Date.now()): string {
+	const attempt = run.attempt;
+	if (attempt?.ended_at && !isLive(run.state)) return `ended ${formatRelativeTime(attempt.ended_at, now)}`;
+	if (attempt?.started_at) return `started ${formatRelativeTime(attempt.started_at, now)}`;
+	return `created ${formatRelativeTime(run.created_at, now)}`;
+}
+
+/** "Attempt 2, Direct, started 5 min ago" for the status panel. */
+export function attemptLine(run: Run, now: number = Date.now()): string {
+	const number = run.attempt?.attempt_number ?? run.attempt_count;
+	const strategy = run.selected_strategy ? `, ${strategyLabel(run.selected_strategy)}` : '';
+	return `Attempt ${number}${strategy}, ${runTimeLabel(run, now)}`;
+}
+
+/** Seconds across every Attempt, or null when the Run has had only one. */
+export function totalSeconds(progress: RunProgress | null, elapsed: number | null): number | null {
+	if (progress === null || elapsed === null || !((progress.earlier_attempts_seconds ?? 0) > 0)) return null;
+	return (progress.earlier_attempts_seconds ?? 0) + elapsed;
+}
+
+const ANNOUNCED: Partial<Record<RunState, string>> = {
+	queued: 'Run waiting to start',
+	running: 'Run in progress',
+	stopping: 'Stopping the Run',
+	completed: 'Run completed'
+};
+
+/** What the header's live region says when the active Run changes state. */
+export function runAnnouncement(state: RunState, title: string): string {
+	const phrase = ANNOUNCED[state] ?? `Run ${runStateLabel(state).toLowerCase()}`;
+	return `${phrase} on ${title}`;
+}
+
+/** Where a failed Attempt stopped: "In the Summarizing stage, on Segment 3." */
+export function failureWhere(stage: string | null | undefined, item: string | null | undefined): string | null {
+	if (stage && item) return `In the ${stage} stage, on ${item}.`;
+	if (stage) return `In the ${stage} stage.`;
+	if (item) return `On ${item}.`;
+	return null;
 }
 
 /** "Segment 12" for S000012, "Whole Document" for the Direct strategy's D000001, as the server names them. */

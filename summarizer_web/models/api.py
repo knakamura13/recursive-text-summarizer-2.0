@@ -330,6 +330,9 @@ class PreflightResponse(ApiModel):
     document_tokens: int | None = None
     estimated_leaf_count: int | None = None
     estimated_model_calls: int | None = None
+    # Seconds the Run would take at the pace earlier Runs of this provider and
+    # model measured; None before any such Run.
+    estimated_seconds: float | None = None
     model_installed: bool | None = None
     errors: list[Notice] = Field(default_factory=list)
     warnings: list[Notice] = Field(default_factory=list)
@@ -392,11 +395,31 @@ class CurrentItem(ApiModel):
     attempt: int | None = None
 
 
+class CallPace(ApiModel):
+    """Model calls of one kind that an Attempt timed.
+
+    `seconds` is the time at least one call of the kind was running, up to the
+    last one that finished, so calls run side by side count once. `items` is
+    the claims those calls checked, for claim calls. `call_seconds` sums the
+    calls' own durations, and `recent_seconds` is the busy time per call over
+    the latest finished calls.
+    """
+
+    kind: str
+    calls: int
+    seconds: float
+    items: int = 0
+    call_seconds: float = 0.0
+    recent_seconds: float | None = None
+
+
 class RunProgress(ApiModel):
     cursor: int
     attempt_number: int | None = None
     started_at: str | None = None
     elapsed_seconds: float | None = None
+    # Time the Run's earlier Attempts ran, so total time is this plus elapsed.
+    earlier_attempts_seconds: float = 0.0
     stage: StageNameValue | None = None
     stages: list[StageProgress]
     leaves: CountProgress = Field(default_factory=CountProgress)
@@ -406,6 +429,7 @@ class RunProgress(ApiModel):
     current_items: list[CurrentItem] = Field(default_factory=list)
     eta_seconds: float | None = None
     eta_basis: str | None = None
+    call_paces: list[CallPace] = Field(default_factory=list)
 
 
 class RunResponse(ApiModel):

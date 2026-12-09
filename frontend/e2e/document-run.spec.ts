@@ -105,8 +105,7 @@ test('a failed Run shows its message, item, hint, and error details', async ({ p
 
 	const panel = page.getByRole('alert').filter({ hasText: 'The Run failed' });
 	await expect(panel).toContainText('produced invalid output after 3 tries');
-	await expect(panel).toContainText('Stage: Summarizing');
-	await expect(panel).toContainText('Item: Segment 37 · pp. 112–115');
+	await expect(panel).toContainText('In the Summarizing stage, on Segment 37 · pp. 112–115.');
 	await expect(panel).toContainText('Resume to retry this item, or try another model.');
 	await expect(panel.getByText('LeafSummaryError')).toBeHidden();
 	await panel.getByText('Error details').click();

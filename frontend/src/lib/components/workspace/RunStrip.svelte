@@ -2,11 +2,11 @@
 	import ProgressBar from '$lib/components/common/ProgressBar.svelte';
 	import StateBadge from '$lib/components/common/StateBadge.svelte';
 	import type { Run, RunProgress } from '$lib/api/types';
-	import { formatDuration, formatEta, formatRelativeTime } from '$lib/format';
+	import { formatDuration, formatEta } from '$lib/format';
 	import { isActiveRunState } from '$lib/stores/runStream.svelte';
 	import { ticker } from './clock.svelte';
 	import RunControls from './RunControls.svelte';
-	import { activeStageBar, liveElapsed, liveEta, stageRows } from './runDisplay';
+	import { activeStageBar, liveElapsed, liveEta, runTimeLabel, stageRows } from './runDisplay';
 
 	interface Props {
 		run: Run;
@@ -35,13 +35,13 @@
 	<div class="line">
 		<StateBadge state={run.state} />
 		{#if activeRow && run.state === 'running'}
-			<span class="stage">{activeRow.label}{#if activeRow.counts}<span class="counts">{` · ${activeRow.counts}`}</span>{/if}</span>
+			<span class="stage">{activeRow.label}{#if activeRow.counts}<span class="counts">{`: ${activeRow.counts}`}</span>{/if}</span>
 		{:else if !live}
-			<span class="stage muted">updated {formatRelativeTime(run.updated_at)}</span>
+			<span class="stage muted">{runTimeLabel(run)}</span>
 		{/if}
 		{#if live && elapsed !== null}
 			<span class="time">
-				{formatDuration(elapsed)}{#if run.state === 'running'}{` · ${formatEta(eta)}`}{/if}
+				{formatDuration(elapsed)}{#if run.state === 'running'}{`, ${formatEta(eta)}`}{/if}
 			</span>
 		{/if}
 	</div>

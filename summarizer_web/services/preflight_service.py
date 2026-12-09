@@ -35,7 +35,12 @@ Estimates come from the pipeline's own functions: ``select_strategy``
 for the strategy and capacity, ``plan_run_requests`` for the editorial and
 first merge request budgets, ``leaf_segmentation`` + ``segment_document`` for
 the leaf count, ``plan_merge_request`` for the merge fanout, and the progress
-service's merge and verification call estimators, which also drive the Run ETA.
+service's call estimators, which also drive the Run ETA. The call count is
+model requests: one per leaf, merge and editorial, and for verification one
+decomposition call and one call per batch of claims, with one repair round
+when repair passes are on. The time estimate prices those calls at the pace
+the latest Runs of the same provider and model measured, and is absent before
+any such Run.
 """
 
 from __future__ import annotations
@@ -88,9 +93,14 @@ from summarizer_web.services.ollama_service import (
     model_context_length,
 )
 from summarizer_web.services import llamacpp_service, openrouter_service
+from summarizer_web.db.connection import get_database
 from summarizer_web.services.progress_service import (
+    DEFAULT_CLAIMS_PER_CALL,
+    claims_per_call,
     estimate_merge_calls,
-    estimate_verification_calls,
+    estimate_seconds,
+    measured_paces,
+    planned_calls,
 )
 from summarizer_web.services.settings_service import get_settings
 from summarizer_web.worker.runner import segmentation_config, strategy_config
@@ -255,13 +265,32 @@ def _estimate(
     except (BudgetError, SegmentationError) as error:
         (warnings if assumed else errors).append(_budget_notice(error, config, assumed=assumed))
         return _finish(response, errors, warnings)
-    calls = leaf_count + merge_calls + 1
-    if config.verify:
-        calls += estimate_verification_calls(config.target_words)
+    paces = _earlier_paces(app)
+    by_kind = planned_calls(
+        leaves=leaf_count,
+        merges=merge_calls,
+        verify=config.verify,
+        target_words=config.target_words,
+        max_repair_passes=config.max_repair_passes,
+        claims_per_call=claims_per_call(paces) or DEFAULT_CLAIMS_PER_CALL,
+    )
     response = response.model_copy(
-        update={"estimated_leaf_count": leaf_count, "estimated_model_calls": calls}
+        update={
+            "estimated_leaf_count": leaf_count,
+            "estimated_model_calls": sum(by_kind.values()),
+            "estimated_seconds": estimate_seconds(by_kind, paces),
+        }
     )
     return _finish(response, errors, warnings)
+
+
+def _earlier_paces(app: AppConfig) -> dict:
+    """Call paces that earlier Runs of this provider and model measured."""
+    connection = get_database().connect()
+    try:
+        return measured_paces(connection, provider=app.provider, model=app.model)
+    finally:
+        connection.close()
 
 
 def _preflight_openrouter(

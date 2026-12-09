@@ -5,9 +5,8 @@
 	import Spinner from '$lib/components/common/Spinner.svelte';
 	import StateBadge from '$lib/components/common/StateBadge.svelte';
 	import type { Run } from '$lib/api/types';
-	import { formatRelativeTime } from '$lib/format';
 	import { isActiveRunState } from '$lib/stores/runStream.svelte';
-	import { describeConfig } from './runDisplay';
+	import { describeConfig, runTimeLabel } from './runDisplay';
 
 	interface Props {
 		runs: Run[] | null;
@@ -75,7 +74,7 @@
 				<li class:current={run.run_id === selectedRunId} data-run-id={run.run_id}>
 					<div class="line">
 						<StateBadge state={run.state} size="sm" />
-						<span class="when">{formatRelativeTime(run.created_at)}</span>
+						<span class="when">{runTimeLabel(run)}</span>
 						{#if run.attempt_count > 1}<span class="muted-text">{run.attempt_count} Attempts</span>{/if}
 						{#if run.run_id === selectedRunId}<span class="muted-text">(shown)</span>{/if}
 					</div>
