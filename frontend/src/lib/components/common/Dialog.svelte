@@ -2,9 +2,10 @@
 	const FOCUSABLE =
 		'a[href], button:not([disabled]), input:not([disabled]):not([type="hidden"]), select:not([disabled]), textarea:not([disabled]), summary, [tabindex]:not([tabindex="-1"])';
 
+	/** Elements reachable with Tab; roving tab stops such as unselected tabs (tabindex -1) are left out. */
 	function focusables(root: HTMLElement): HTMLElement[] {
 		return Array.from(root.querySelectorAll<HTMLElement>(FOCUSABLE)).filter(
-			(element) => !element.closest('[hidden], [inert]')
+			(element) => !element.closest('[hidden], [inert]') && element.getAttribute('tabindex') !== '-1'
 		);
 	}
 </script>
@@ -20,6 +21,7 @@
 		dismissible = true,
 		size = 'md',
 		variant = 'dialog',
+		fallbackFocus,
 		children,
 		footer
 	}: {
@@ -33,6 +35,8 @@
 		size?: 'sm' | 'md' | 'lg';
 		/** `sheet`: full screen on phones, a side panel from 640 px. */
 		variant?: 'dialog' | 'sheet';
+		/** Where focus goes on close when the element that opened the dialog is gone (it was deleted). */
+		fallbackFocus?: () => HTMLElement | null | undefined;
 		children: Snippet;
 		footer?: Snippet;
 	} = $props();
@@ -71,7 +75,7 @@
 	function onNativeClose() {
 		if (open) open = false;
 		if (returnFocus?.isConnected && returnFocus !== document.body) returnFocus.focus();
-		else document.getElementById('main')?.focus();
+		else (fallbackFocus?.() ?? document.getElementById('main'))?.focus();
 		returnFocus = null;
 	}
 

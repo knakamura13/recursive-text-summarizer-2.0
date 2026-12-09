@@ -27,11 +27,12 @@
 	let saveError = $state.raw<unknown>(null);
 	let serverErrors = $state.raw<Record<string, string>>({});
 	let savedOnce = $state(false);
+	/** Set by an attempt to save invalid defaults, so every field shows its error. */
+	let saveAttempted = $state(false);
 	let defaultsForm: HTMLFormElement | undefined = $state();
 
 	const saved = $derived(settings.value);
 	const clientErrors = $derived(draft ? validateRunConfig(draft) : {});
-	const errors = $derived({ ...serverErrors, ...clientErrors });
 	const patch = $derived(saved && draft ? runConfigPatch(saved.defaults, draft) : null);
 	const invalid = $derived(Object.keys(clientErrors).length > 0);
 	const llamacppProblem = $derived(
@@ -142,8 +143,13 @@
 		event.preventDefault();
 		if (!draft || !saved) return;
 		if (invalid) {
+			saveAttempted = true;
 			await tick();
-			defaultsForm?.querySelector<HTMLElement>('[aria-invalid="true"]')?.focus();
+			const field = defaultsForm?.querySelector<HTMLElement>('[aria-invalid="true"]');
+			// The field may sit in the collapsed Advanced section.
+			const details = field?.closest('details');
+			if (details && !details.open) details.open = true;
+			field?.focus();
 			return;
 		}
 		const update = runConfigPatch(saved.defaults, draft);
@@ -166,7 +172,7 @@
 </script>
 
 <svelte:head>
-	<title>Settings · Recursive Summarizer</title>
+	<title>Settings | Recursive Summarizer</title>
 </svelte:head>
 
 <div class="settings">
@@ -182,6 +188,7 @@
 			<ServerAddress
 				id="ollama-host"
 				label="Ollama address"
+				hint="Where Ollama runs. Runs with the Ollama provider send their model calls here."
 				placeholder="http://localhost:11434"
 				saved={saved?.ollama_host ?? ''}
 				test={checkHealth}
@@ -208,6 +215,7 @@
 					type="button"
 					class="button small"
 					disabled={models.loading}
+					title="Ask Ollama again which models are installed"
 					onclick={() => models.refresh()}
 				>
 					{#if models.loading}<Spinner size="sm" label="" />{/if}
@@ -241,7 +249,7 @@
 										model.modified_at ? `updated ${formatRelativeTime(model.modified_at)}` : null
 									]
 										.filter(Boolean)
-										.join(' · ')}
+										.join(', ')}
 								</span>
 							</div>
 							{#if saved?.defaults.provider === 'ollama' && saved.defaults.model === model.name}
@@ -252,7 +260,8 @@
 								<button
 									type="button"
 									class="button small"
-									aria-label="Use {model.name} as the default model"
+									aria-label="Use as default: {model.name}"
+									title="New Runs use this model on Ollama"
 									disabled={savingModel !== null}
 									onclick={() => makeDefault('ollama', model.name)}
 								>
@@ -271,6 +280,7 @@
 			<ServerAddress
 				id="llamacpp-host"
 				label="llama-server address"
+				hint="Where your llama-server runs. Runs with the llama.cpp provider send their model calls here."
 				placeholder="http://127.0.0.1:8080"
 				saved={saved?.llamacpp_host ?? ''}
 				test={checkLlama}
@@ -304,7 +314,7 @@
 								<button
 									type="button"
 									class="button small"
-									aria-label="Use {name} on llama-server as the default model"
+									aria-label="Use as default: {name} on llama-server"
 									title="New Runs use this model on llama-server"
 									disabled={savingModel !== null}
 									onclick={() => makeDefault('llamacpp', name)}
@@ -328,7 +338,12 @@
 		<section aria-labelledby="openrouter-heading">
 			<div class="section-head">
 				<h2 id="openrouter-heading">OpenRouter</h2>
-				<button type="button" class="button small" onclick={() => openrouter.refresh()}>
+				<button
+					type="button"
+					class="button small"
+					title="Ask the server again whether it has an OpenRouter API key"
+					onclick={() => openrouter.refresh()}
+				>
 					Check again
 				</button>
 			</div>
@@ -342,7 +357,7 @@
 				{/if}
 			</div>
 			<p class="muted">
-				The key is read from the server’s environment only; it is never saved in these settings or
+				The key is read from the server’s environment only. It is never saved in these settings or
 				in a Run. OpenRouter sends the Document’s text to a third party and bills each request, so
 				give the key a spend cap.
 			</p>
@@ -350,16 +365,19 @@
 
 		<section aria-labelledby="defaults-heading">
 			<h2 id="defaults-heading">Run defaults</h2>
-			<p class="muted">New Runs start with these settings; each Run can change them.</p>
+			<p class="muted">New Runs start with these settings. Each Run can change them.</p>
 			<form bind:this={defaultsForm} class="defaults" novalidate onsubmit={saveDefaults}>
 				<RunConfigFields
 					bind:config={draft}
 					models={models.list}
-					{errors}
+					errors={clientErrors}
+					reportedErrors={serverErrors}
+					revealErrors={saveAttempted}
 					disabled={saving}
-					openrouterKeySet={openrouter.keySet}
+					openrouterKeyProblem={openrouter.keySet === false ? (openrouter.status?.message ?? null) : null}
 					llamacppModels={llamacpp.models}
 					{llamacppProblem}
+					inSettings
 					idPrefix="defaults"
 				/>
 				{#if saveError}
@@ -377,13 +395,20 @@
 						type="button"
 						class="button"
 						disabled={saving || !patch}
+						title="Go back to the saved defaults"
 						onclick={() => {
 							if (saved) draft = { ...saved.defaults };
 							serverErrors = {};
 							saveError = null;
+							saveAttempted = false;
 						}}>Discard changes</button
 					>
-					<button type="submit" class="button primary" disabled={saving || !patch}>
+					<button
+						type="submit"
+						class="button primary"
+						disabled={saving || !patch}
+						title="Save these settings as the defaults for new Runs"
+					>
 						{#if saving}<Spinner size="sm" label="" />{/if}
 						Save defaults
 					</button>

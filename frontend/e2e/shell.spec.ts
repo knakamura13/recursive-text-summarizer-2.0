@@ -24,7 +24,7 @@ test('library searches metadata and imports a file while keeping the 320px layou
 	await expect(harbourRow).toContainText('12 KB');
 	await expect(harbourRow).toContainText('17 pages');
 
-	const search = page.getByRole('searchbox', { name: 'Search Documents' });
+	const search = page.getByRole('searchbox', { name: 'Filter Documents by name' });
 	await search.fill('budget');
 	await expect(page.getByRole('link', { name: 'Budget report' })).toBeVisible();
 	await expect(page.getByRole('link', { name: 'Harbour minutes' })).toHaveCount(0);
@@ -42,7 +42,7 @@ test('library searches metadata and imports a file while keeping the 320px layou
 
 	const importButton = page.getByRole('button', { name: 'Import files' });
 	await importButton.click();
-	const dialog = page.getByRole('dialog', { name: 'Import documents' });
+	const dialog = page.getByRole('dialog', { name: 'Import Documents' });
 	await expect(dialog).toBeVisible();
 	await page.keyboard.press('Escape');
 	await expect(dialog).toBeHidden();
@@ -69,7 +69,7 @@ test('library searches metadata and imports a file while keeping the 320px layou
 	});
 	await mock.waitForCall('POST', '/documents');
 	await expect(dialog.getByText(/Waiting to import/)).toBeVisible();
-	await dialog.getByRole('button', { name: 'Done' }).click();
+	await dialog.locator('footer').getByRole('button', { name: 'Close' }).click();
 	await expect
 		.poll(() =>
 			importButton.evaluate(
@@ -91,7 +91,7 @@ test('import queue shows the server reason for a rejected file', async ({ page }
 	await page.goto('/');
 	await mock.waitForStream();
 	await page.getByRole('button', { name: 'Import files' }).first().click();
-	const dialog = page.getByRole('dialog', { name: 'Import documents' });
+	const dialog = page.getByRole('dialog', { name: 'Import Documents' });
 	await dialog.locator('input[type="file"]').setInputFiles({
 		name: 'notes.unknown',
 		mimeType: 'application/octet-stream',

@@ -36,7 +36,7 @@
 </script>
 
 <header class="app-header">
-	<a class="brand" href="/" aria-label="Recursive Summarizer, Library"><span class="mark" aria-hidden="true">¶</span><span><span class="brand-text">{'Recursive '}</span>Summarizer</span></a>
+	<a class="brand" href="/" aria-label="Recursive Summarizer, Library"><span class="mark" aria-hidden="true">¶</span><span class="brand-name">Recursive Summarizer</span></a>
 	<nav aria-label="Main">
 		<a href="/" aria-current={path === '/' ? 'page' : undefined} class:section={path.startsWith('/documents')}
 			>Library</a
@@ -205,7 +205,7 @@
 	/* Phones: compact brand, activity on its own full-width row. */
 	@media (max-width: 639px) {
 		.app-header {
-			gap: 0 var(--space-4);
+			gap: 0 var(--space-3);
 			padding: 0 var(--space-3);
 		}
 
@@ -215,11 +215,8 @@
 			font-size: 1rem;
 		}
 
-		.brand-text {
-			display: none;
-		}
-
 		nav {
+			gap: var(--space-3);
 			margin-left: auto;
 		}
 
@@ -232,6 +229,21 @@
 		.run {
 			flex: 1 1 auto;
 			max-width: none;
+		}
+	}
+
+	/*
+	 * Below 360 px the full name and the navigation no longer share a row.
+	 * Show only the mark there. The link keeps the full name as its label, so
+	 * the app never appears under a shorter name.
+	 */
+	@media (max-width: 359px) {
+		.brand {
+			min-width: var(--touch-target);
+		}
+
+		.brand-name {
+			display: none;
 		}
 	}
 </style>

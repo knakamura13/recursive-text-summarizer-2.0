@@ -57,7 +57,7 @@ test('choosing llama.cpp preselects the served model and starts a llamacpp Run',
 });
 
 test('an unreachable llama-server blocks Start with its message', async ({ page }) => {
-	const message = 'Llama-server connection failed. Start llama-server or fix its host in Settings.';
+	const message = 'llama-server is not reachable at http://127.0.0.1:8080. Start llama-server, or check the llama-server address.';
 	await MockApi.install(page, {
 		...seed(),
 		llamacpp: { connected: false, message, host: 'http://127.0.0.1:8080', models: [], context_length: null }
@@ -89,7 +89,7 @@ test('Settings tests a typed llama-server address, saves it and makes its model 
 	await expect.poll(() => mock.settings.llamacpp_host).toBe('http://127.0.0.1:8090');
 	expect(mock.settings.ollama_host).toBe('http://localhost:11434');
 
-	await page.getByRole('button', { name: `Use ${MODEL} on llama-server as the default model` }).click();
+	await page.getByRole('button', { name: `Use as default: ${MODEL} on llama-server` }).click();
 	await expect.poll(() => mock.settings.defaults.provider).toBe('llamacpp');
 	expect(mock.settings.defaults.model).toBe(MODEL);
 });

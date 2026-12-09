@@ -21,6 +21,7 @@
 		formatRelativeTime,
 		stageLabel
 	} from '$lib/format';
+	import { LIBRARY_SORTS, sortDocuments, type LibrarySort } from '$lib/library/sort';
 	import { activity } from '$lib/stores/activity.svelte';
 	import { documents } from '$lib/stores/documents.svelte';
 	import { imports } from '$lib/stores/imports.svelte';
@@ -35,6 +36,8 @@
 	let deleteTarget = $state.raw<DocumentSummary | null>(null);
 	let dragDepth = $state(0);
 	let now = $state(Date.now());
+	let sort = $state<LibrarySort>('updated');
+	const sorted = $derived(sortDocuments(documents.list, sort));
 
 	const uploads = $derived(
 		imports.items.filter((item) => item.phase === 'waiting' || item.phase === 'uploading')
@@ -99,7 +102,7 @@
 </script>
 
 <svelte:head>
-	<title>Library · Recursive Summarizer</title>
+	<title>Library | Recursive Summarizer</title>
 </svelte:head>
 
 <div
@@ -133,12 +136,24 @@
 	</header>
 
 	<div class="search">
-		<input
-			type="search"
-			placeholder="Search by title or file name"
-			aria-label="Search Documents"
-			bind:value={documents.search}
-		/>
+		<label class="field-inline filter">
+			<span>Filter</span>
+			<input
+				type="search"
+				placeholder="Title or file name"
+				aria-label="Filter Documents by name"
+				title="Show only Documents whose title or file name contains this text"
+				bind:value={documents.search}
+			/>
+		</label>
+		<label class="field-inline">
+			<span>Sort</span>
+			<select bind:value={sort} aria-label="Sort Documents" title="Change the order of the list">
+				{#each LIBRARY_SORTS as option (option.id)}
+					<option value={option.id}>{option.label}</option>
+				{/each}
+			</select>
+		</label>
 		{#if documents.loading && documents.loaded}
 			<Spinner size="sm" label="Searching" />
 		{/if}
@@ -166,10 +181,10 @@
 			{#if searching}
 				<EmptyState
 					title="No Documents match “{documents.search.trim()}”"
-					message="Search looks at titles and file names."
+					message="The filter looks at titles and file names."
 				>
 					<button type="button" class="button" onclick={() => (documents.search = '')}>
-						Clear search
+						Clear filter
 					</button>
 				</EmptyState>
 			{:else}
@@ -187,7 +202,7 @@
 			{/if}
 		{:else}
 			<ul class="documents" aria-label="Documents">
-				{#each documents.list as document (document.document_id)}
+				{#each sorted as document (document.document_id)}
 					<li class="row" data-import-state={document.import_state}>
 						<div class="summary">
 							<a class="title" href="/documents/{encodeURIComponent(document.document_id)}">
@@ -323,12 +338,37 @@
 
 	.search {
 		display: flex;
+		flex-wrap: wrap;
 		align-items: center;
-		gap: var(--space-2);
+		gap: var(--space-2) var(--space-4);
 	}
 
-	.search input {
+	.field-inline {
+		display: flex;
+		align-items: center;
+		gap: var(--space-2);
+		min-width: 0;
+		font-size: 0.875rem;
+		color: var(--color-text-muted);
+	}
+
+	.filter {
+		flex: 1 1 16rem;
 		max-width: 28rem;
+	}
+
+	.field-inline input,
+	.field-inline select {
+		min-width: 0;
+	}
+
+	.field-inline input {
+		flex: 1;
+	}
+
+	.field-inline select {
+		width: auto;
+		cursor: pointer;
 	}
 
 	.loading {

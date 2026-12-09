@@ -96,6 +96,7 @@ def test_caption_sized_pdf_text_layer_is_ocr_candidate(monkeypatch: pytest.Monke
         return {1: OcrOutcome(text="recognized caption and additional details " * 20)}
 
     monkeypatch.setattr(pdf, "_open_reader", lambda _path: reader)
+    monkeypatch.setattr(pdf, "_pdfium_page_text", lambda _document, _index: layer)
     monkeypatch.setattr(pdf, "_recognize", recognize)
     extraction = pdf.extract_pdf(FIXTURES / "layered.pdf", ignore_progress, Tesseract("unused"))
 
@@ -110,6 +111,7 @@ def test_ocr_replaces_layer_only_when_over_one_and_a_half_times_longer(
     layer = "x" * 300
     reader = type("Reader", (), {"pages": [type("Page", (), {"extract_text": lambda self, visitor_text=None: layer})()]})()
     monkeypatch.setattr(pdf, "_open_reader", lambda _path: reader)
+    monkeypatch.setattr(pdf, "_pdfium_page_text", lambda _document, _index: layer)
     monkeypatch.setattr(
         pdf,
         "_recognize",
@@ -124,3 +126,19 @@ def test_ocr_replaces_layer_only_when_over_one_and_a_half_times_longer(
 
 def test_layer_at_one_thousand_characters_is_not_sparse() -> None:
     assert pdf.sparse_pages(["a" * 999, "b" * 1_000]) == [1]
+
+
+def test_report_names_ocr_pages_that_kept_their_text_layer(monkeypatch: pytest.MonkeyPatch) -> None:
+    layer = "caption text " * 25
+    reader = type("Reader", (), {"pages": [type("Page", (), {"extract_text": lambda self, visitor_text=None: layer})()]})()
+    monkeypatch.setattr(pdf, "_open_reader", lambda _path: reader)
+    monkeypatch.setattr(pdf, "_pdfium_page_text", lambda _document, _index: layer)
+    monkeypatch.setattr(pdf, "_recognize", lambda *_args: {1: OcrOutcome(text="caption text")})
+
+    extraction = pdf.extract_pdf(FIXTURES / "layered.pdf", ignore_progress, Tesseract("unused"))
+
+    assert extraction.pages[0].ocr is False
+    kept = [notice for notice in extraction.notices if notice.code == "ocr_text_layer_kept"]
+    assert [notice.message for notice in kept] == [
+        "OCR also read page 1 but found no more text than the text layer, so the text layer was kept."
+    ]

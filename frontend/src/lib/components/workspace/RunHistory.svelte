@@ -28,12 +28,36 @@
 
 	let deleting = $state<Run | null>(null);
 	let confirmOpen = $state(false);
+	let list = $state<HTMLUListElement | null>(null);
+	let newButton = $state<HTMLButtonElement | null>(null);
+	/** Position of the deleted Run in the list, for moving focus to its neighbour. */
+	let deletedIndex = -1;
+
+	const WHEN = new Intl.DateTimeFormat('en-US', { dateStyle: 'medium', timeStyle: 'short' });
+
+	/** Names a Run in the delete dialog: Runs have no title, so their start time identifies them. */
+	function runName(run: Run): string {
+		return `the Run from ${WHEN.format(new Date(run.created_at))}`;
+	}
+
+	function askDelete(run: Run) {
+		deleting = run;
+		deletedIndex = runs?.findIndex((item) => item.run_id === run.run_id) ?? -1;
+		confirmOpen = true;
+	}
+
+	/** After a delete, focus the next Run's first action (or the previous one), else Start new Run. */
+	function focusAfterDelete(): HTMLElement | null {
+		const rows = list ? Array.from(list.children) : [];
+		const row = rows[Math.min(deletedIndex, rows.length - 1)];
+		return row?.querySelector<HTMLElement>('button') ?? newButton;
+	}
 </script>
 
 <section class="history" aria-label="Runs">
 	<div class="head">
 		<h2>Runs</h2>
-		<button type="button" class="button small" onclick={onnew}>Start new Run</button>
+		<button type="button" class="button small" bind:this={newButton} onclick={onnew}>Start new Run</button>
 	</div>
 	{#if error}
 		<ErrorBanner {error} title="Could not load the Runs" {onretry} />
@@ -42,7 +66,7 @@
 	{:else if runs.length === 0}
 		<EmptyState title="No Runs yet" message="Start a Run to summarize this Document." headingLevel={3} />
 	{:else}
-		<ul class="runs">
+		<ul class="runs" bind:this={list}>
 			{#each runs as run (run.run_id)}
 				{@const active = isActiveRunState(run.state)}
 				{@const resumable = run.state === 'stopped' || run.state === 'failed' || run.state === 'interrupted'}
@@ -75,10 +99,9 @@
 							<button
 								type="button"
 								class="button small ghost"
-								onclick={() => {
-									deleting = run;
-									confirmOpen = true;
-								}}
+								aria-label="Delete {runName(run)}"
+								title="Delete this Run"
+								onclick={() => askDelete(run)}
 							>
 								Delete
 							</button>
@@ -92,10 +115,11 @@
 
 <ConfirmDialog
 	bind:open={confirmOpen}
-	title="Delete this Run?"
-	message="Its summary, tree, and progress are deleted. The Document stays."
+	title={deleting ? `Delete ${runName(deleting)}?` : 'Delete this Run?'}
+	message={`${deleting?.config.model ? `It used ${deleting.config.model}. ` : ''}Its summary, tree, and progress are deleted, and the Document stays. This cannot be undone.`}
 	confirmLabel="Delete Run"
 	danger
+	fallbackFocus={focusAfterDelete}
 	onconfirm={async () => {
 		if (deleting) await ondelete(deleting);
 	}}

@@ -13,7 +13,10 @@ export interface TextRange {
 /** What the Source viewer highlights and scrolls to. `key` changes on every request so asking
  * for the same range again scrolls to it again. */
 export interface SourceFocus {
+	/** The range to scroll to; it is also highlighted unless `ranges` is given. */
 	range: TextRange;
+	/** Every range to highlight, such as all the source passages of one summary sentence. */
+	ranges?: readonly TextRange[];
 	/** `span` tints a covered range (a node's segments); `quote` marks cited evidence. */
 	tone: 'span' | 'quote';
 	label: string;
@@ -154,7 +157,11 @@ interface Boundary {
  */
 export function chunkPieces(
 	chunk: SourceChunk,
-	options: { highlight?: TextRange | null; pages?: readonly SourcePage[]; anchor?: number | null } = {}
+	options: {
+		highlight?: TextRange | readonly TextRange[] | null;
+		pages?: readonly SourcePage[];
+		anchor?: number | null;
+	} = {}
 ): ChunkPiece[] {
 	const { highlight = null, pages = [], anchor = null } = options;
 	const length = chunk.end - chunk.start;
@@ -167,10 +174,10 @@ export function chunkPieces(
 			piece: { kind: 'page', page: page.page, ocr: page.ocr, blank: page.blank }
 		});
 	}
-	const markFrom = highlight ? Math.max(highlight.start, chunk.start) - chunk.start : 0;
-	const markTo = highlight ? Math.min(highlight.end, chunk.end) - chunk.start : 0;
-	const hasMark = highlight !== null && markTo > markFrom;
-	if (hasMark) {
+	for (const range of mergedRanges(highlight)) {
+		const markFrom = Math.max(range.start, chunk.start) - chunk.start;
+		const markTo = Math.min(range.end, chunk.end) - chunk.start;
+		if (markTo <= markFrom) continue;
 		boundaries.push({ at: markFrom, order: 2, markStart: true });
 		boundaries.push({ at: markTo, order: 1, markEnd: true });
 	}
@@ -202,6 +209,21 @@ export function chunkPieces(
 	}
 	emitUntil(length);
 	return pieces;
+}
+
+/** Highlight ranges sorted by start, with overlapping and touching ranges joined. */
+export function mergedRanges(highlight: TextRange | readonly TextRange[] | null): TextRange[] {
+	if (highlight === null) return [];
+	const ranges = ('start' in highlight ? [highlight] : [...highlight])
+		.filter((range) => range.end > range.start)
+		.sort((a, b) => a.start - b.start);
+	const merged: TextRange[] = [];
+	for (const range of ranges) {
+		const last = merged[merged.length - 1];
+		if (last && range.start <= last.end) last.end = Math.max(last.end, range.end);
+		else merged.push({ start: range.start, end: range.end });
+	}
+	return merged;
 }
 
 /**

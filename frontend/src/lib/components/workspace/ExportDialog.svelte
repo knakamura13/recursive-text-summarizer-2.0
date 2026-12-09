@@ -11,7 +11,11 @@
 
 	const FORMATS: { id: ExportFormat; label: string; hint: string }[] = [
 		{ id: 'txt', label: 'Text', hint: 'The summary as plain text.' },
-		{ id: 'md', label: 'Markdown', hint: 'The summary with page-cited footnotes for each sentence.' },
+		{
+			id: 'md',
+			label: 'Markdown',
+			hint: 'The summary with footnotes that quote the source of each sentence, with page numbers when the Document has pages.'
+		},
 		{ id: 'json', label: 'Audit JSON', hint: 'Every step, claim, and verdict behind the summary.' }
 	];
 

@@ -120,6 +120,22 @@ describe('chunkPieces', () => {
 		expect(chunkPieces(chunk, { highlight: { start: 0, end: 100 } })).toEqual([{ kind: 'text', text: '0123456789' }]);
 	});
 
+	it('marks every source passage of a sentence, joining the ones that overlap', () => {
+		const chunk = chunkOf('0123456789');
+		const ranges = [
+			{ start: 6, end: 8 },
+			{ start: 1, end: 3 },
+			{ start: 2, end: 4 }
+		];
+		expect(chunkPieces(chunk, { highlight: ranges })).toEqual([
+			{ kind: 'text', text: '0' },
+			{ kind: 'mark', text: '123' },
+			{ kind: 'text', text: '45' },
+			{ kind: 'mark', text: '67' },
+			{ kind: 'text', text: '89' }
+		]);
+	});
+
 	it('inserts page markers for pages starting inside the chunk', () => {
 		const pages = [page(1, 0, 95), page(2, 95, 104), page(3, 104, 130), page(4, 130, 200)];
 		expect(chunkPieces(chunkOf('0123456789', 100), { pages })).toEqual([

@@ -458,3 +458,191 @@ def test_running_header_with_a_moving_page_number_is_excluded(tmp_path: Path):
     pages = [[(f"Some Title {n}", 16, 740), *_body(700)] for n in (12, 13, 14)]
     path, writer = _layout_pdf(tmp_path, pages)
     assert _hints(_save(path, writer)) == []
+
+
+def _pdf_with_streams(
+    tmp_path: Path, streams: list[str], encodings: dict[str, DictionaryObject] | None = None
+) -> Path:
+    """One page per content stream, with Times-Roman as F1, Times-Italic as F2 and Helvetica as F3."""
+    writer = PdfWriter()
+    fonts = {}
+    for name, base in (("F1", "Times-Roman"), ("F2", "Times-Italic"), ("F3", "Helvetica")):
+        font = {
+            NameObject("/Type"): NameObject("/Font"),
+            NameObject("/Subtype"): NameObject("/Type1"),
+            NameObject("/BaseFont"): NameObject(f"/{base}"),
+            NameObject("/Encoding"): (encodings or {}).get(name, NameObject("/WinAnsiEncoding")),
+        }
+        fonts[NameObject(f"/{name}")] = writer._add_object(DictionaryObject(font))
+    for content in streams:
+        page = writer.add_blank_page(width=612, height=792)
+        stream = DecodedStreamObject()
+        stream.set_data(content.encode("latin-1"))
+        page[NameObject("/Contents")] = writer._add_object(stream)
+        page[NameObject("/Resources")] = DictionaryObject({NameObject("/Font"): DictionaryObject(fonts)})
+    return _save(tmp_path / "streams.pdf", writer)
+
+
+def test_a_term_set_in_another_font_keeps_a_space_on_each_side(tmp_path: Path):
+    # The space between words is a gap in position, not a space character, as TeX writes it.
+    by_kerning = (
+        "BT /F1 11 Tf 72 700 Td [(We estimate the)] TJ /F2 11 Tf [-333 (spread)] TJ "
+        "/F1 11 Tf [-333 (of the sample for)] TJ /F2 11 Tf [-333 (k)] TJ /F1 11 Tf [(.)] TJ ET"
+    )
+    by_position = (
+        "BT /F1 11 Tf 1 0 0 1 72 680 Tm (Then the) Tj /F2 11 Tf 1 0 0 1 116 680 Tm (median) Tj "
+        "/F1 11 Tf 1 0 0 1 152 680 Tm (follows.) Tj ET"
+    )
+    path = _pdf_with_streams(tmp_path, [f"{by_kerning}\n{by_position}"])
+
+    text = extract_pdf(path, ignore_progress, None).pages[0].text
+
+    assert text == "We estimate the spread of the sample for k.\nThen the median follows."
+
+
+_NOTE_BODY = [
+    "We estimate the spread of the data using a sample of size",
+    "n drawn from the population, and then compute the",
+    "average squared deviation of each value from the mean,",
+    "which gives an unbiased estimate when we divide by n - 1.",
+]
+
+
+def _body_with_side_text(side: str) -> str:
+    """Four body lines (x 72 to about 330) with `side` drawn between the second and the third."""
+    lines = [f"BT /F1 11 Tf 72 {700 - 14 * i} Td ({line}) Tj ET" for i, line in enumerate(_NOTE_BODY)]
+    return "\n".join([*lines[:2], side, *lines[2:]])
+
+
+def test_a_margin_note_is_moved_after_the_body_it_sits_beside(tmp_path: Path):
+    # The note's first line shares a baseline with the body line it is drawn after.
+    note = "BT /F3 8 Tf 10 TL 342 686 Td (A margin note) Tj T* (sits here.) Tj ET"
+    path = _pdf_with_streams(tmp_path, [_body_with_side_text(note)])
+
+    text = extract_pdf(path, ignore_progress, None).pages[0].text
+
+    body, _, moved = text.partition("\n\n")
+    assert " ".join(body.split()) == " ".join(_NOTE_BODY)
+    assert moved == "A margin note\nsits here."
+
+
+def test_a_section_number_hanging_in_the_margin_stays_on_its_line(tmp_path: Path):
+    number = "BT /F1 11 Tf 40 686 Td (4.2) Tj ET"
+    path = _pdf_with_streams(tmp_path, [_body_with_side_text(number)])
+
+    text = extract_pdf(path, ignore_progress, None).pages[0].text
+
+    assert "\n\n" not in text
+    assert "4.2" in text.split("\n")[1]
+
+
+def test_a_second_column_as_long_as_the_first_stays_in_place(tmp_path: Path):
+    column = "\n".join(
+        f"BT /F1 11 Tf 342 {700 - 14 * i} Td (Right column line {i} has words.) Tj ET" for i in range(4)
+    )
+    path = _pdf_with_streams(tmp_path, [_body_with_side_text(column)])
+
+    text = extract_pdf(path, ignore_progress, None).pages[0].text
+
+    assert "\n\n" not in text
+
+
+def test_line_end_hyphens_accents_and_ligatures_come_out_as_letters(tmp_path: Path):
+    ligatures = DictionaryObject(
+        {
+            NameObject("/Type"): NameObject("/Encoding"),
+            NameObject("/BaseEncoding"): NameObject("/WinAnsiEncoding"),
+            NameObject("/Differences"): ArrayObject([NumberObject(174), NameObject("/fi"), NameObject("/ff")]),
+        }
+    )
+    content = (
+        r"BT /F1 11 Tf 14 TL 72 700 Td (A caf\351 and a na\357ve esti-) Tj T* (mate of the) Tj ET"
+        "\n"
+        r"BT /F3 11 Tf 72 672 Td (re\256ned e\257ort.) Tj ET"
+    )
+    path = _pdf_with_streams(tmp_path, [content], {"F3": ligatures})
+
+    text = extract_pdf(path, ignore_progress, None).pages[0].text
+
+    # The line-end hyphen and its line break stay, so quote matching can join the word (#209).
+    assert text == "A café and a naïve esti-\nmate of the\nrefined effort."
+
+
+def test_runs_of_glyphs_without_unicode_values_are_dropped(tmp_path: Path):
+    # A figure font names its glyphs g1, g2 and g3; no Unicode value exists for those names.
+    figure = DictionaryObject(
+        {
+            NameObject("/Type"): NameObject("/Encoding"),
+            NameObject("/Differences"): ArrayObject(
+                [NumberObject(65), NameObject("/g1"), NameObject("/g2"), NameObject("/g3")]
+            ),
+        }
+    )
+    content = "BT /F1 11 Tf 72 700 Td (Body before ) Tj /F3 11 Tf (ABCAB) Tj /F1 11 Tf ( body after.) Tj ET"
+    path = _pdf_with_streams(tmp_path, [content], {"F3": figure})
+
+    assert extract_pdf(path, ignore_progress, None).pages[0].text == "Body before  body after."
+
+
+def test_the_text_layer_falls_back_to_pypdf_when_pdfium_cannot_read_the_page(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    from summarizer_web.ingestion import pdf
+
+    def unreadable(_document, _index):
+        raise RuntimeError("damaged page")
+
+    monkeypatch.setattr(pdf, "_pdfium_page_text", unreadable)
+    path = _save(*_pdf_with_text(tmp_path, ["Text read by pypdf."]))
+
+    extraction = extract_pdf(path, ignore_progress, None)
+
+    assert extraction.pages[0].text == "Text read by pypdf."
+    assert not any(notice.code == "text_layer_unreadable" for notice in extraction.notices)
+
+
+def test_a_page_of_two_lines_is_not_split_at_a_wide_gap(tmp_path: Path):
+    rows = [
+        ("Bias", "is the gap between the expected estimate and the truth."),
+        ("Spread", "is how far the estimates scatter around their mean."),
+    ]
+    content = "\n".join(
+        f"BT /F1 11 Tf 72 {700 - 14 * i} Td ({term}) Tj ET\nBT /F1 11 Tf 160 {700 - 14 * i} Td ({gloss}) Tj ET"
+        for i, (term, gloss) in enumerate(rows)
+    )
+    path = _pdf_with_streams(tmp_path, [content])
+
+    text = extract_pdf(path, ignore_progress, None).pages[0].text
+
+    assert text.split("\n") == [f"{term} {gloss}" for term, gloss in rows]
+
+
+def test_text_in_the_margin_above_the_body_stays_in_place(tmp_path: Path):
+    label = "BT /F3 8 Tf 342 740 Td (Key idea) Tj ET"
+    lines = _body_with_side_text("").split("\n")
+    path = _pdf_with_streams(tmp_path, ["\n".join([label, *lines])])
+
+    text = extract_pdf(path, ignore_progress, None).pages[0].text
+
+    assert text.startswith("Key idea\n")
+    assert "\n\n" not in text
+
+
+def test_a_math_letter_outside_ucs2_keeps_its_place_in_the_text(tmp_path: Path):
+    # TeX math fonts map italic letters to Mathematical Alphanumeric Symbols, beyond U+FFFF.
+    path = _pdf_with_streams(
+        tmp_path, ["BT /F1 11 Tf 72 700 Td [(Let)] TJ /F3 11 Tf [-333 (A)] TJ /F1 11 Tf [-333 (be large.)] TJ ET"]
+    )
+    writer = PdfWriter(clone_from=path)
+    cmap = DecodedStreamObject()
+    cmap.set_data(
+        b"/CIDInit /ProcSet findresource begin 12 dict begin begincmap /CMapName /Math def "
+        b"1 begincodespacerange <00> <FF> endcodespacerange "
+        b"1 beginbfchar <41> <D835DC65> endbfchar endcmap CMapName currentdict /CMap defineresource pop end end"
+    )
+    font = writer.pages[0]["/Resources"]["/Font"]["/F3"].get_object()
+    font[NameObject("/ToUnicode")] = writer._add_object(cmap)
+
+    text = extract_pdf(_save(tmp_path / "math.pdf", writer), ignore_progress, None).pages[0].text
+
+    assert text == "Let \U0001d465 be large."

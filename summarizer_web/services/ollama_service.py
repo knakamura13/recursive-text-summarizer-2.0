@@ -21,7 +21,9 @@ from summarizer_web.services.settings_service import get_settings
 
 OLLAMA_TIMEOUT_SECONDS = 5.0
 _CONTEXT_CACHE_SECONDS = 300.0
-_START_HINT = "Start Ollama with `ollama serve` or fix the host in Settings."
+# Read on Settings, beside the address field, and in the Run form, whose
+# Provider hint links to Settings, so it names the field and not the page.
+_START_HINT = "Start Ollama with `ollama serve`, or check the Ollama address."
 
 _context_lengths: dict[tuple[str, str], tuple[float, int]] = {}
 _context_lock = Lock()

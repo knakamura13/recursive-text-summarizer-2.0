@@ -149,9 +149,13 @@
 		});
 	});
 
+	let panel: HTMLDivElement | undefined = $state();
+
 	function onStarted(run: Run) {
 		runs = [run, ...(runs ?? []).filter((item) => item.run_id !== run.run_id)];
 		setQuery({ run: run.run_id, tab: 'status', node: null }, true);
+		// The Start form goes away with the focus it held. The Status panel stays and shows the new Run.
+		panel?.focus();
 	}
 
 	async function stopRun() {
@@ -269,10 +273,31 @@
 	/** Where the Source was scrolled, restored when the viewer remounts (phone tab switches). */
 	const reading = { offset: 0 };
 
-	function showInSource(range: TextRange, label: string, tone: SourceFocus['tone'], openSource = true) {
+	function showInSource(
+		target: TextRange | readonly TextRange[],
+		label: string,
+		tone: SourceFocus['tone'],
+		openSource = true
+	) {
+		const ranges = 'start' in target ? null : target;
+		const range = ranges ? ranges.reduce((first, item) => (item.start < first.start ? item : first)) : (target as TextRange);
 		focusKey += 1;
-		sourceFocus = { range, label, tone, key: focusKey };
+		sourceFocus = ranges ? { range, ranges, label, tone, key: focusKey } : { range, label, tone, key: focusKey };
 		if (phone && openSource) setQuery({ tab: 'source' });
+	}
+
+	/** Escape closes node detail, unless a dialog or a text field has the key. */
+	function onWindowKeydown(event: KeyboardEvent) {
+		if (event.key !== 'Escape' || event.defaultPrevented || nodeParam === null || phone) return;
+		const target = event.target instanceof Element ? event.target : null;
+		if (target?.closest('dialog, input, textarea, select, [contenteditable="true"]')) return;
+		if (document.querySelector('dialog[open]')) return;
+		event.preventDefault();
+		const nodeId = nodeParam;
+		setQuery({ node: null });
+		// Back to the node's row in the tree when the tree is shown, so keyboard users keep their place.
+		const tree = document.querySelector<HTMLElement>(`[role="tree"]:has([data-node-id="${CSS.escape(nodeId)}"])`);
+		tree?.focus();
 	}
 
 	/** Selecting a node tints the text it covers (once per node, without leaving the tree). */
@@ -303,8 +328,10 @@
 </script>
 
 <svelte:head>
-	<title>{doc ? `${doc.title} · Summarizer` : 'Document · Summarizer'}</title>
+	<title>{doc ? `${doc.title} | Recursive Summarizer` : 'Document | Recursive Summarizer'}</title>
 </svelte:head>
+
+<svelte:window onkeydown={onWindowKeydown} />
 
 {#snippet emptyRun(title: string, message: string)}
 	<EmptyState {title} {message} headingLevel={3} />
@@ -351,7 +378,12 @@
 			<div class="title-block">
 				<h1 class="doc-title">{doc.title}</h1>
 				<p class="doc-meta">
-					{docMeta} · <a href={api.originalUrl(doc.document_id)} download>Original file</a>
+					{docMeta} · <a
+						class="original"
+						href={api.originalUrl(doc.document_id)}
+						download
+						title="Download the file as it was imported">Download original file</a
+					>
 				</p>
 			</div>
 			{#if doc.import_state === 'ready' && !startMode && stream?.run}
@@ -386,9 +418,11 @@
 						/>
 					</div>
 					<div
+						bind:this={panel}
 						class="panel"
 						class:fill={currentTab === 'tree' || currentTab === 'source'}
 						role="tabpanel"
+						tabindex="-1"
 						id={tabPanelId('doc', currentTab)}
 						aria-labelledby={tabId('doc', currentTab)}
 					>
@@ -434,7 +468,19 @@
 										showOnSelect={!phone}
 									/>
 								{:else if startMode}
-									{@render emptyRun('No summary yet', 'Start a Run from the Status tab to summarize this Document.')}
+									<EmptyState
+										title="No summary yet"
+										message="Start a Run to summarize this Document."
+										headingLevel={3}
+									>
+										<button
+											type="button"
+											class="button primary"
+											title="Open the form that starts a Run"
+											onclick={() => setQuery({ tab: 'status', node: null }, true)}
+											>Start a Run</button
+										>
+									</EmptyState>
 								{:else}
 									<Spinner label="Loading the Run" />
 								{/if}
@@ -483,7 +529,12 @@
 							<div class="node-pane">
 								<div class="node-pane-bar">
 									<span class="node-pane-title">Node detail</span>
-									<button type="button" class="button small ghost" onclick={() => setQuery({ node: null })}>
+									<button
+										type="button"
+										class="button small ghost"
+										title="Close node detail (Escape)"
+										onclick={() => setQuery({ node: null })}
+									>
 										Close
 									</button>
 								</div>
@@ -600,6 +651,11 @@
 		min-height: 0;
 		overflow-y: auto;
 		overscroll-behavior: contain;
+	}
+
+	/* The panel scrolls, so its focus ring goes inside, where it is not clipped. */
+	.panel:focus-visible {
+		outline-offset: -2px;
 	}
 
 	.panel.fill {
