@@ -37,8 +37,10 @@ JSON paths read by the web application (offsets are code points, i.e. Python
   - `removed_sentences[]`: sentences dropped from the published candidate, in
     the order verification first saw them, with `text`, `verdict`
     (`contradicted`, `insufficiently_supported`, `not_meaningfully_verifiable`,
-    `unverified`, or `unfinished` for a last draft sentence that stops before
-    its end and is never verified), and a readable `reason`. `claims[]`,
+    `unverified`, `unfinished` for a last draft sentence that stops before
+    its end and is never verified, or `orphaned_reference` for a supported
+    sentence left out because it opens with a word that refers back to the
+    removed sentence before it), and a readable `reason`. `claims[]`,
     absent in older audits and when the sentence was never assessed, says
     why each of its claims failed in the check that removed it: `claim_id`,
     the final `verdict`, `verifier_verdicts` (the verifier's own verdict per
@@ -186,6 +188,7 @@ _VERIFICATION_PROMPT_VERSION = frozenset(
         "verification-reassessment/1",
         "verification-repair/1",
         "verification-rewrite/1",
+        "verification-rewrite/2",
     }
 )
 _FINISH_STATUSES = frozenset(
@@ -764,6 +767,7 @@ class AuditRemovedSentence(_AuditRecord):
         "not_meaningfully_verifiable",
         "unverified",
         "unfinished",
+        "orphaned_reference",
     ]
     reason: str
     # Absent in audits written before claims were recorded, and when the

@@ -1391,5 +1391,5 @@ def test_contradicted_and_unsupported_spans_are_fixed_in_one_repair_pass() -> No
         "V01S000002": ("V01C000003",),
     }
     assert [item.prompt_version for item in result.phase_generations if item.phase == "repair"] == [
-        "verification-repair/1", "verification-rewrite/1",
+        "verification-repair/1", "verification-rewrite/2",
     ]

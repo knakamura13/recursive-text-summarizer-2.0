@@ -1400,7 +1400,7 @@ def test_an_unsupported_sentence_is_rewritten_from_its_evidence_once_before_it_i
     assert removed == [_EMBELLISHED, _INVENTED, "Fishermen celebrated with songs."]
     usage = {item["prompt_version"] for item in audit["verification"]["usage"]
              if item["phase"] == "repair"}
-    assert usage == {"verification-rewrite/1"}
+    assert usage == {"verification-rewrite/2"}
 
 
 def test_a_rewrite_without_a_full_stop_does_not_swallow_the_next_sentence(tmp_path) -> None:
@@ -1801,3 +1801,249 @@ def test_a_root_too_long_for_the_editorial_is_still_refused(tmp_path) -> None:
 
     needed = int(re.search(r"needs (\d+) output tokens", str(caught.value)).group(1))
     assert needed < len(summary.summary) + 64
+
+
+# Claim verification removal reasons, references and re-checks (#219).
+# Synthetic fixtures only.
+_LEAD = "Dana Okafor leads the survey team."
+_LEAD_PADDED = "Dana Okafor leads the survey team and owns three boats."
+_FOLLOWS = "She measured the reservoir in March."
+_CLOSING = "The survey ended in May."
+_EMBELLISHED_SURVEY = "The survey ended in May after the northern dam failed overnight."
+
+
+def test_a_sentence_the_floor_removes_names_its_unstated_words_not_a_supported_claim(
+    tmp_path,
+) -> None:
+    def decide(claim, request):
+        # The verifier supports both sentences and quotes their source sentence.
+        return "supported", _CLOSING
+
+    run, _provider, audit_path = _finalize_draft(
+        tmp_path,
+        source=f"{_LEAD} {_CLOSING}",
+        draft=f"{_LEAD} {_EMBELLISHED_SURVEY}",
+        decide=lambda claim, request: (
+            "supported" if claim["span_text"].strip() == _LEAD else decide(claim, request)
+        ),
+        max_repair_passes=0,
+    )
+
+    result = run()
+
+    assert result.text == _LEAD
+    audit = json.loads(audit_path.read_text(encoding="utf-8"))
+    (removed,) = audit["publication"]["removed_sentences"]
+    assert removed["text"] == _EMBELLISHED_SURVEY
+    assert removed["reason"] == (
+        'The source sentences cited for this sentence do not state '
+        '"northern dam failed overnight".'
+    )
+
+
+def test_a_rewrite_is_told_which_words_its_evidence_leaves_unstated(tmp_path) -> None:
+    run, provider, _audit_path = _finalize_draft(
+        tmp_path,
+        source=f"{_LEAD} {_CLOSING}",
+        draft=f"{_LEAD} {_EMBELLISHED_SURVEY}",
+        decide=lambda claim, request: (
+            ("supported", _CLOSING)
+            if _CLOSING.rstrip(".") in claim["span_text"]
+            else "supported"
+        ),
+        rewrite=lambda text: _CLOSING,
+    )
+
+    result = run()
+
+    assert result.text == f"{_LEAD} {_CLOSING}"
+    rewrite_request = next(
+        request for request in provider.requests
+        if request.operation_id == "verification-rewrite:V01"
+    )
+    (item,) = json.loads(rewrite_request.input_text.splitlines()[1])["rewrites"]
+    assert item["unstated_text"] == "northern dam failed overnight"
+
+
+@pytest.mark.parametrize("lead_supported", [True, False])
+def test_a_sentence_left_without_its_antecedent_is_not_published(
+    tmp_path, lead_supported
+) -> None:
+    source = f"{_LEAD} {_FOLLOWS} {_CLOSING}"
+    lead = _LEAD if lead_supported else _LEAD_PADDED
+
+    def decide(claim, request):
+        if claim["span_text"].strip() == _LEAD_PADDED:
+            return "insufficiently_supported"
+        return "supported", next(
+            sentence for sentence in (_LEAD, _FOLLOWS, _CLOSING)
+            if sentence.split()[0] in claim["span_text"]
+        )
+
+    run, _provider, audit_path = _finalize_draft(
+        tmp_path,
+        source=source,
+        draft=f"{lead} {_FOLLOWS} {_CLOSING}",
+        decide=decide,
+        max_repair_passes=0,
+    )
+
+    result = run()
+
+    audit = json.loads(audit_path.read_text(encoding="utf-8"))
+    removed = {item["text"]: item for item in audit["publication"]["removed_sentences"]}
+    if lead_supported:
+        assert result.text == f"{_LEAD} {_FOLLOWS} {_CLOSING}"
+        assert removed == {}
+        return
+    # "She" would name nobody once the sentence naming her is gone; a
+    # sentence that does not refer back still publishes.
+    assert result.text == _CLOSING
+    assert removed[_FOLLOWS]["verdict"] == "orphaned_reference"
+    assert removed[_FOLLOWS]["reason"] == "It refers back to a removed sentence."
+    assert removed[_LEAD_PADDED]["verdict"] == "insufficiently_supported"
+
+
+_REWRITTEN = "Dana Okafor leads the survey team."
+_STEADY = "The survey ended in May."
+
+
+@pytest.mark.parametrize("recheck", ["insufficiently_supported", "contradicted"])
+def test_an_unchanged_supported_sentence_keeps_its_support_when_a_recheck_only_finds_it_insufficient(
+    tmp_path, recheck
+) -> None:
+    def decide(claim, request):
+        text = claim["span_text"].strip()
+        second_pass = request.operation_id.endswith(":V02")
+        if text == _LEAD_PADDED:
+            return "insufficiently_supported"
+        if text == _STEADY and second_pass:
+            # A second sampled answer on the same, unchanged sentence.
+            return recheck
+        return "supported"
+
+    run, _provider, audit_path = _finalize_draft(
+        tmp_path,
+        source=f"{_REWRITTEN} {_STEADY}",
+        draft=f"{_LEAD_PADDED} {_STEADY}",
+        decide=decide,
+        rewrite=lambda text: _REWRITTEN,
+    )
+
+    if recheck == "contradicted":
+        # A contradiction found on the re-check is never overridden.
+        result = run()
+        assert _STEADY not in result.text
+        return
+    result = run()
+    assert result.text == f"{_REWRITTEN} {_STEADY}"
+    audit = json.loads(audit_path.read_text(encoding="utf-8"))
+    assert audit["publication"]["kind"] == "editorial"
+    assert "supported_sentence_kept_from_earlier_pass" in audit["verification"]["warning_codes"]
+    final = audit["verification"]["passes"][-1]
+    assert {item["verdict"] for item in final["assessments"]} == {"supported"}
+
+
+def test_a_recheck_contradiction_hidden_by_reduction_keeps_earlier_support_away(
+    tmp_path, monkeypatch
+) -> None:
+    """A supported and a contradicting finding reduce to insufficient support;
+    the unchanged sentence must not inherit its earlier support (#229 review)."""
+    import dataclasses
+
+    import summarizer.verification as verification
+
+    real = verification.verify_draft_once
+
+    def recheck_with_conflict(draft, **kwargs):
+        result = real(draft, **kwargs)
+        if kwargs["pass_index"] != 2:
+            return result
+        steady = {
+            claim.claim_id
+            for claim in result.claims
+            for span in result.spans
+            if claim.span_id == span.span_id and span.text.strip() == _STEADY
+        }
+        assessments = []
+        for assessment in result.assessments:
+            if assessment.claim_id in steady:
+                supported = assessment.findings[0]
+                contradicting = dataclasses.replace(
+                    supported, verdict=verification.ClaimVerdict.CONTRADICTED
+                )
+                findings = (supported, contradicting)
+                verdict, codes = verification.reduce_batch_findings(
+                    assessment.claim_id, findings, retrieval_complete=True
+                )
+                assessment = dataclasses.replace(
+                    assessment, verdict=verdict, findings=findings, downgrades=codes
+                )
+            assessments.append(assessment)
+        return dataclasses.replace(result, assessments=tuple(assessments))
+
+    monkeypatch.setattr(verification, "verify_draft_once", recheck_with_conflict)
+
+    def decide(claim, request):
+        return (
+            "insufficiently_supported"
+            if claim["span_text"].strip() == _LEAD_PADDED
+            else "supported"
+        )
+
+    run, _provider, audit_path = _finalize_draft(
+        tmp_path,
+        source=f"{_REWRITTEN} {_STEADY}",
+        draft=f"{_LEAD_PADDED} {_STEADY}",
+        decide=decide,
+        rewrite=lambda text: _REWRITTEN,
+    )
+
+    result = run()
+
+    assert _STEADY not in result.text
+    audit = json.loads(audit_path.read_text(encoding="utf-8"))
+    assert "supported_sentence_kept_from_earlier_pass" not in audit["verification"]["warning_codes"]
+    removed = {item["text"]: item for item in audit["publication"]["removed_sentences"]}
+    (claim,) = removed[_STEADY]["claims"]
+    assert claim["claim_id"].startswith("V02C")
+    assert claim["verifier_verdicts"] == ["supported", "contradicted"]
+    assert claim["downgrades"] == ["conflicting_evidence"]
+
+
+@pytest.mark.parametrize(
+    ("follower", "published"),
+    [
+        ("This year, the survey ended in May.", True),
+        ("It rained in March.", True),
+        ("She said the reservoir rose in March.", False),
+        ("This shows the reservoir rose in March.", False),
+    ],
+)
+def test_only_a_sentence_that_refers_back_is_dropped_after_a_removed_sentence(
+    tmp_path, follower, published
+) -> None:
+    def decide(claim, request):
+        text = claim["span_text"].strip()
+        if text == _LEAD_PADDED:
+            return "insufficiently_supported"
+        return "supported", text
+
+    run, _provider, audit_path = _finalize_draft(
+        tmp_path,
+        source=f"{_LEAD} {follower} {_CLOSING}",
+        draft=f"{_LEAD_PADDED} {follower} {_CLOSING}",
+        decide=decide,
+        max_repair_passes=0,
+    )
+
+    result = run()
+
+    audit = json.loads(audit_path.read_text(encoding="utf-8"))
+    removed = {item["text"]: item for item in audit["publication"]["removed_sentences"]}
+    if published:
+        assert result.text == f"{follower} {_CLOSING}"
+        assert follower not in removed
+    else:
+        assert result.text == _CLOSING
+        assert removed[follower]["verdict"] == "orphaned_reference"
