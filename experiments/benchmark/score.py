@@ -23,7 +23,10 @@ per document for an outside judge, whose answers go to
 `labels/<judge>.jsonl`. Hand labels go to `labels/hand.jsonl` in the same
 format. `report` writes `report.json` and `report.md` with per-document scores
 from every judge, agreement between judges (exact agreement and Cohen's kappa),
-and each judge's accuracy and leniency against the hand labels.
+and each judge's accuracy and leniency against the hand labels. A judge gets
+a document score only when it answered every task of that kind for the document.
+Otherwise the report shows how many it answered, such as `coverage_labeled[hand]`
+`12/40`. Every command refuses a corpus file that differs from the frozen copy.
 
 A label row is {"task_id", "label", "judge", "reason"}. Coverage labels are
 full, partial or absent; grounding labels are supported, partial or unsupported.
@@ -81,8 +84,28 @@ def run_dirs(root: Path, label: str) -> list[Path]:
     return sorted(path.parent for path in base.glob("*/run.json"))
 
 
+def frozen_record(root: Path) -> dict:
+    return json.loads((root / "keypoints" / "final" / "FROZEN.json").read_text(encoding="utf-8"))
+
+
+def checked_source(root: Path, document: str, frozen: dict, run: dict | None = None) -> Path:
+    """The document's corpus file, refused if it differs from the frozen copy or the run's.
+
+    A changed source would score a summary against a document it was not written
+    from, and grounding would be judged against the wrong text.
+    """
+    path = root / "corpus" / f"{document}.txt"
+    digest = hashlib.sha256(path.read_bytes()).hexdigest()
+    if digest != frozen[document]["corpus_sha256"]:
+        sys.exit(f"{path} changed after its key points were frozen")
+    recorded = (run or {}).get("corpus_sha256")
+    if recorded is not None and digest != recorded:
+        sys.exit(f"{path} differs from the source the run recorded")
+    return path
+
+
 def build_tasks(root: Path, label: str) -> list[dict]:
-    frozen = json.loads((root / "keypoints" / "final" / "FROZEN.json").read_text(encoding="utf-8"))
+    frozen = frozen_record(root)
     tasks: list[dict] = []
     for directory in run_dirs(root, label):
         run = json.loads((directory / "run.json").read_text(encoding="utf-8"))
@@ -91,6 +114,7 @@ def build_tasks(root: Path, label: str) -> list[dict]:
         digest = hashlib.sha256(keypoints_path.read_bytes()).hexdigest()
         if digest != frozen[document]["keypoints_sha256"]:
             sys.exit(f"{keypoints_path} changed after it was frozen")
+        checked_source(root, document, frozen, run)
         summary_path = directory / "summary.txt"
         if run["exit_code"] != 0 or not summary_path.exists():
             continue
@@ -157,6 +181,7 @@ def cmd_local(args: argparse.Namespace) -> None:
     out_path.parent.mkdir(parents=True, exist_ok=True)
     done = {row["task_id"] for row in jsonl(out_path)}
     sources: dict[str, str] = {}
+    frozen = frozen_record(args.root)
     client = httpx.Client(base_url=args.host, timeout=args.timeout)
     # Grounding tasks share one long source per document, so they run grouped.
     ordered = sorted(tasks, key=lambda task: (task["document_id"], task["kind"], task["task_id"]))
@@ -167,7 +192,7 @@ def cmd_local(args: argparse.Namespace) -> None:
                 continue
             document = task["document_id"]
             if document not in sources:
-                sources[document] = (args.root / "corpus" / f"{document}.txt").read_text(encoding="utf-8")
+                sources[document] = checked_source(args.root, document, frozen).read_text(encoding="utf-8")
             system, user = local_prompt(task, sources[document])
             schema = {
                 "type": "object",
@@ -231,13 +256,14 @@ def cmd_packets(args: argparse.Namespace) -> None:
             by_document[task["document_id"]].append(task)
     packets = directory / ("packets-hand" if args.sample else "packets")
     packets.mkdir(parents=True, exist_ok=True)
+    frozen = frozen_record(args.root)
     for document, tasks in by_document.items():
         coverage = [t for t in tasks if t["kind"] == "coverage"]
         grounding = [t for t in tasks if t["kind"] == "grounding"]
         summary_path = args.root / "runs" / args.label / document / "summary.txt"
         packet = {
             "document_id": document,
-            "source_path": str((args.root / "corpus" / f"{document}.txt").resolve()),
+            "source_path": str(checked_source(args.root, document, frozen).resolve()),
             "coverage_rubric": COVERAGE_RUBRIC,
             "grounding_rubric": GROUNDING_RUBRIC,
             "summary": summary_path.read_text(encoding="utf-8"),
@@ -268,6 +294,7 @@ def cmd_references(args: argparse.Namespace) -> None:
             "document_id": document["id"],
             "label": "reference",
             "source_words": document["words"],
+            "corpus_sha256": document["text_sha256"],
             "published_words": len(text.split()),
             "exit_code": 0,
         }
@@ -311,14 +338,22 @@ def cmd_report(args: argparse.Namespace) -> None:
             )
         }
         for judge, labels in judges.items():
-            covered = [(t, labels[i]) for i, t in tasks.items() if t["document_id"] == document and t["kind"] == "coverage" and i in labels]
-            grounded = [labels[i] for i, t in tasks.items() if t["document_id"] == document and t["kind"] == "grounding" and i in labels]
-            if covered:
+            # A score counts only a judge that answered every task of its kind
+            # for this document. Otherwise the row says how many it answered, so
+            # an interrupted pass or a sampled judge cannot look like a result.
+            coverage_ids = [i for i, t in tasks.items() if t["document_id"] == document and t["kind"] == "coverage"]
+            grounding_ids = [i for i, t in tasks.items() if t["document_id"] == document and t["kind"] == "grounding"]
+            covered = [(tasks[i], labels[i]) for i in coverage_ids if i in labels]
+            grounded = [labels[i] for i in grounding_ids if i in labels]
+            for kind, done, total in (("coverage", covered, coverage_ids), ("grounding", grounded, grounding_ids)):
+                if done and len(done) < len(total):
+                    row[f"{kind}_labeled[{judge}]"] = f"{len(done)}/{len(total)}"
+            if covered and len(covered) == len(coverage_ids):
                 weight = sum(TIER_WEIGHT[t["tier"]] for t, _ in covered)
                 row[f"coverage[{judge}]"] = round(sum(TIER_WEIGHT[t["tier"]] * VALUE[l] for t, l in covered) / weight, 3)
                 must = [l for t, l in covered if t["tier"] == "must"]
                 row[f"must_full[{judge}]"] = round(sum(l == "full" for l in must) / len(must), 3) if must else None
-            if grounded:
+            if grounded and len(grounded) == len(grounding_ids):
                 row[f"grounding[{judge}]"] = round(sum(VALUE[l] for l in grounded) / len(grounded), 3)
                 row[f"unsupported[{judge}]"] = sum(l == "unsupported" for l in grounded)
         documents[document] = row
