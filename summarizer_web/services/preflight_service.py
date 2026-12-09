@@ -390,9 +390,10 @@ def _llamacpp_window(
         errors.append(
             _error(
                 "invalid_config",
-                f"Context window: {error.requested} tokens exceeds llama-server's per-slot "
-                f"context of {error.maximum} tokens. Lower it, or restart llama-server "
+                f"{error.requested:,} tokens is more than llama-server's context of "
+                f"{error.maximum:,} tokens per request. Lower it, or restart llama-server "
                 "with a larger -c.",
+                field="context_window",
             )
         )
         return config.context_window, "configured", True
@@ -439,8 +440,9 @@ def _openrouter_window(
         errors.append(
             _error(
                 "invalid_config",
-                f"Context window: {error.requested} tokens exceeds the maximum "
-                f"of {error.maximum} tokens for {model}.",
+                f"{error.requested:,} tokens is more than the maximum of "
+                f"{error.maximum:,} tokens for {model}.",
+                field="context_window",
             )
         )
         return config.context_window, "configured"
@@ -577,8 +579,9 @@ def _context_window(
             errors.append(
                 _error(
                     "invalid_config",
-                    f"Context window: {config.context_window} tokens exceeds the maximum "
-                    f"of {maximum} tokens for {model}.",
+                    f"{config.context_window:,} tokens is more than the maximum of "
+                    f"{maximum:,} tokens for {model}.",
+                    field="context_window",
                 )
             )
         return config.context_window, "configured"
@@ -682,7 +685,7 @@ def _budget_notice(error: Exception, config: RunConfig, *, assumed: bool) -> Not
             "output tokens, whichever sets the editorial allowance."
         )
     elif config.strategy == "direct":
-        hint = "Choose the Auto or Hierarchical strategy, or set a larger context window."
+        hint = "Choose the Automatic or Hierarchical strategy, or set a larger context window."
     elif config.chunk_tokens is not None:
         hint = "Lower chunk tokens or max output tokens, or set a larger context window."
     else:
@@ -696,8 +699,8 @@ def _budget_notice(error: Exception, config: RunConfig, *, assumed: bool) -> Not
     return _error("budget", f"{message} {hint}")
 
 
-def _error(code: str, message: str) -> Notice:
-    return Notice(code=code, message=message, severity="error")
+def _error(code: str, message: str, *, field: str | None = None) -> Notice:
+    return Notice(code=code, message=message, severity="error", field=field)
 
 
 def _warning(code: str, message: str) -> Notice:

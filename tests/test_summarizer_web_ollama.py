@@ -76,6 +76,8 @@ def test_health_explains_an_unreachable_host(client: TestClient, monkeypatch: py
     body = response.json()
     assert (body["connected"], body["version"], body["host"]) == (False, None, "http://localhost:11434")
     assert "http://localhost:11434" in body["message"] and "ollama serve" in body["message"]
+    # Settings shows this message beside the address field, so it must not send the user to Settings.
+    assert "Settings" not in body["message"] and "Ollama address" in body["message"]
 
 
 def test_models_list_details_sorted_by_name(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:

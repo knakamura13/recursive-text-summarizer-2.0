@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { RunConfig } from '$lib/api/types';
-import { runConfigPatch, validateRunConfig } from '$lib/runConfig';
+import { fieldLabel, isAdvancedField, noticeFieldErrors, runConfigPatch, validateRunConfig } from '$lib/runConfig';
 
 function config(overrides: Partial<RunConfig> = {}): RunConfig {
 	return {
@@ -56,7 +56,7 @@ describe('validateRunConfig for OpenRouter', () => {
 		const errors = validateRunConfig(config({ provider: 'openrouter', model: ' ' }), {
 			requireModel: true
 		});
-		expect(errors.model).toBe('Enter a model name such as vendor/model.');
+		expect(errors.model).toBe('Enter an OpenRouter model ID such as vendor/model.');
 		expect(validateRunConfig(config({ model: '' }), { requireModel: true }).model).toBe(
 			'Choose a model.'
 		);
@@ -104,5 +104,53 @@ describe('runConfigPatch for the provider fields', () => {
 
 	it('is null when nothing changed', () => {
 		expect(runConfigPatch(config(), config())).toBeNull();
+	});
+});
+
+describe('noticeFieldErrors', () => {
+	it('keys a check message by the form field it names, so the form shows it there', () => {
+		const errors = noticeFieldErrors([
+			{ code: 'invalid_config', message: '131,072 tokens is more than 65,536.', severity: 'error', field: 'context_window' },
+			{ code: 'model_not_served', message: 'Not served.', severity: 'error' },
+			{ code: 'invalid_config', message: 'Not in the form.', severity: 'error', field: 'safety_margin_tokens' }
+		]);
+		expect(errors).toEqual({ context_window: '131,072 tokens is more than 65,536.' });
+	});
+
+	it('keeps the first message for a field', () => {
+		const errors = noticeFieldErrors([
+			{ code: 'a', message: 'First.', severity: 'error', field: 'target_words' },
+			{ code: 'b', message: 'Second.', severity: 'error', field: 'target_words' }
+		]);
+		expect(errors.target_words).toBe('First.');
+	});
+});
+
+describe('isAdvancedField', () => {
+	it('tells the Advanced fields from the basic ones', () => {
+		expect(isAdvancedField('context_window')).toBe(true);
+		expect(isAdvancedField('max_merge_children')).toBe(true);
+		expect(isAdvancedField('target_words')).toBe(false);
+		expect(isAdvancedField('model')).toBe(false);
+	});
+});
+
+describe('validateRunConfig for the segment overlap', () => {
+	it('puts an overlap that is not below the segment size on Segment size, which the form shows', () => {
+		const errors = validateRunConfig(config({ overlap_tokens: 256, chunk_tokens: 128 }));
+		expect(errors.chunk_tokens).toBe('Enter more than the segment overlap of 256 tokens.');
+		expect(errors.overlap_tokens).toBeUndefined();
+	});
+
+	it('keeps a Segment size error of its own', () => {
+		const errors = validateRunConfig(config({ overlap_tokens: 256, chunk_tokens: 100 }));
+		expect(errors.chunk_tokens).toBe('Enter at least 128.');
+	});
+});
+
+describe('fieldLabel', () => {
+	it('uses the form label, or the name in words for a field the form does not show', () => {
+		expect(fieldLabel('chunk_tokens')).toBe('Segment size (tokens)');
+		expect(fieldLabel('safety_margin_fraction')).toBe('Safety margin fraction');
 	});
 });

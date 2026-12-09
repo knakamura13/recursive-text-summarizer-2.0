@@ -68,10 +68,12 @@ test('a server without a key says so and an invalid upstream blocks Start', asyn
 	await page.goto(`/documents/${DOC}`);
 	await page.getByLabel('Provider', { exact: true }).selectOption('openrouter');
 
-	await expect(page.getByRole('alert').filter({ hasText: 'OPENROUTER_API_KEY' })).toBeVisible();
+	await expect(page.locator('#start-reasons')).toContainText('OpenRouter needs an API key.');
 
 	await page.getByLabel('Model', { exact: true }).fill(MODEL);
 	await page.getByLabel('Upstream provider (optional)').fill('two words');
+	// The field shows its error once the user leaves it.
+	await page.getByLabel('Upstream provider (optional)').press('Tab');
 	await expect(page.getByText('Use a provider name such as deepinfra')).toBeVisible();
 	await expect(page.getByRole('button', { name: 'Start Run' })).toBeDisabled();
 });
@@ -154,7 +156,7 @@ test('making an Ollama model the default selects Ollama when OpenRouter was the 
 	});
 
 	await page.goto('/settings');
-	await page.getByRole('button', { name: 'Use qwen2.5:14b as the default model' }).click();
+	await page.getByRole('button', { name: 'Use as default: qwen2.5:14b' }).click();
 
 	await expect.poll(() => mock.calls('PATCH', '/settings').length).toBe(1);
 	const [patch] = mock.calls('PATCH', '/settings');
