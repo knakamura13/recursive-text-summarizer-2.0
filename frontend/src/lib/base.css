@@ -119,7 +119,8 @@ p {
 	touch-action: manipulation;
 	transition:
 		background-color 120ms ease,
-		border-color 120ms ease;
+		border-color 120ms ease,
+		transform 60ms ease;
 }
 
 .button:hover:not(:disabled) {
@@ -151,8 +152,8 @@ p {
 }
 
 .button.danger:hover:not(:disabled) {
-	background: #932e22;
-	border-color: #932e22;
+	background: var(--color-danger-hover);
+	border-color: var(--color-danger-hover);
 }
 
 /* Stop, Delete in a row of other actions: clearly destructive, not shouting. */
@@ -173,6 +174,50 @@ p {
 
 .button.ghost:hover:not(:disabled) {
 	border-color: transparent;
+}
+
+/*
+ * Pressed: every variant goes one step darker than its hover and sinks 1 px.
+ * These follow the hover rules so a held button (also hovered) shows them.
+ */
+.button:active:not(:disabled, [aria-disabled='true']) {
+	background: var(--color-surface-pressed);
+	border-color: var(--color-text-muted);
+	transform: translateY(1px);
+}
+
+.button.primary:active:not(:disabled, [aria-disabled='true']) {
+	background: var(--color-ink-pressed);
+	border-color: var(--color-ink-pressed);
+}
+
+.button.danger:active:not(:disabled, [aria-disabled='true']) {
+	background: var(--color-danger-pressed);
+	border-color: var(--color-danger-pressed);
+}
+
+/* Darker red text keeps 4.5:1 on the darker pressed fill (5.5:1). */
+.button.danger-outline:active:not(:disabled, [aria-disabled='true']) {
+	background: var(--color-danger-soft-pressed);
+	border-color: var(--color-danger);
+	color: var(--color-danger-hover);
+}
+
+.button.ghost:active:not(:disabled, [aria-disabled='true']) {
+	border-color: transparent;
+}
+
+/*
+ * Buttons styled inside a component (tabs, citations, text links) keep their
+ * own colors. The shared 1 px sink is their pressed state. :where() keeps this
+ * at zero specificity so a component's own :active rule wins.
+ */
+:where(button:not(:disabled)) {
+	cursor: pointer;
+}
+
+:where(button:not(:disabled)):active {
+	transform: translateY(1px);
 }
 
 .button.small {
@@ -213,9 +258,22 @@ textarea[aria-invalid='true'] {
 }
 
 input[type='checkbox'] {
+	/* A long label beside it in a flex row must not squeeze the box. */
+	flex: none;
 	width: 1.25rem;
 	height: 1.25rem;
 	accent-color: var(--color-ink);
+}
+
+/* Pointer on every control that opens or toggles; not-allowed when disabled. */
+:where(select, summary, input[type='checkbox'], input[type='radio']):not(:disabled),
+:where(label):has(> input:is([type='checkbox'], [type='radio']):not(:disabled)) {
+	cursor: pointer;
+}
+
+:where(button, select, input, textarea):disabled,
+:where(label):has(> input:disabled) {
+	cursor: not-allowed;
 }
 
 .field {

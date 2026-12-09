@@ -303,7 +303,7 @@
 </script>
 
 <svelte:head>
-	<title>{doc ? `${doc.title} · Summarizer` : 'Document · Summarizer'}</title>
+	<title>{doc ? `${doc.title} | Recursive Summarizer` : 'Document | Recursive Summarizer'}</title>
 </svelte:head>
 
 {#snippet emptyRun(title: string, message: string)}
