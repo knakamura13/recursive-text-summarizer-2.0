@@ -55,7 +55,7 @@ test('checkboxes, their labels and selects show a pointer, and disabled controls
 	await MockApi.install(page);
 	await page.goto('/settings');
 
-	const checkbox = page.getByRole('checkbox', { name: /Verify every summary sentence/ });
+	const checkbox = page.getByRole('checkbox', { name: /Verify summary sentences/ });
 	await expect(checkbox).toBeVisible();
 	expect((await styleOf(checkbox)).cursor).toBe('pointer');
 	const label = page.locator('label', { has: checkbox });
