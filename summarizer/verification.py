@@ -3391,6 +3391,22 @@ def verify_draft_once(
 CARRIED_FORWARD_CODE = "supported_sentence_kept_from_earlier_pass"
 
 
+def _found_contradiction(assessment: ClaimAssessment) -> bool:
+    """True when any finding behind `assessment` contradicted its claim.
+
+    The reduced verdict can hide one: a contradiction beside a supported
+    finding, or found while evidence was left out, reduces to insufficient
+    support.
+    """
+    reassessed = (
+        assessment.reassessment.original_findings if assessment.reassessment is not None else ()
+    )
+    return any(
+        ClaimVerdict.CONTRADICTED in {finding.verdict, finding.downgraded_from}
+        for finding in (*assessment.findings, *reassessed)
+    )
+
+
 def carry_forward_supported_spans(
     previous: VerificationPassResult, current: VerificationPassResult
 ) -> VerificationPassResult:
@@ -3400,9 +3416,10 @@ def carry_forward_supported_spans(
     sentence that did not change gets a second, independently sampled answer.
     When every claim of that sentence was supported in `previous` (and its
     quotes cleared the overlap floor there) and `current` finds a claim only
-    insufficiently supported, not contradicted, the earlier claims and
-    assessments stand, renumbered into `current`'s pass. A contradiction found
-    on the re-check still counts (#219).
+    insufficiently supported, the earlier claims and assessments stand,
+    renumbered into `current`'s pass. A contradiction found on the re-check
+    still counts, even one a reduction hid behind an insufficient verdict
+    (#219).
     """
     if previous.failed or current.failed or not previous.assessments:
         return current
@@ -3436,13 +3453,15 @@ def carry_forward_supported_spans(
     }
     replace_spans: dict[str, str] = {}
     for span in current.spans:
-        verdicts = {item.verdict for item in later.get(span.span_id, [])}
+        span_assessments = later.get(span.span_id, [])
+        verdicts = {item.verdict for item in span_assessments}
         earlier_id = supported_text.get(span.text.strip())
         if (
             earlier_id is not None
             and span.span_id not in unresolved_spans
             and ClaimVerdict.INSUFFICIENTLY_SUPPORTED in verdicts
             and ClaimVerdict.CONTRADICTED not in verdicts
+            and not any(_found_contradiction(item) for item in span_assessments)
         ):
             replace_spans[span.span_id] = earlier_id
     if not replace_spans:

@@ -919,3 +919,35 @@ def test_a_present_tense_summary_of_a_past_tense_source_states_the_same_words() 
 
     assert unstated_text(sentence, quotes) is None
     assert evidence_overlap_too_low(sentence, quotes) is False
+
+
+@pytest.mark.parametrize(
+    ("hidden", "retrieval_complete"),
+    [(("supported", "contradicted"), True), (("contradicted",), False)],
+)
+def test_a_contradiction_the_reduction_hides_still_blocks_carrying_support_forward(
+    hidden: tuple[str, ...], retrieval_complete: bool
+) -> None:
+    import dataclasses
+
+    first = _survey_pass(1, ("supported", "supported"))
+    second = _survey_pass(2, ("insufficiently_supported", "supported"))
+    anchor = second.assessments[0]
+    template = second.assessments[1].findings[0]
+    findings = tuple(
+        dataclasses.replace(template, claim_id=anchor.claim_id, verdict=ClaimVerdict(verdict))
+        for verdict in hidden
+    )
+    verdict, codes = reduce_batch_findings(
+        anchor.claim_id, findings, retrieval_complete=retrieval_complete
+    )
+    assert verdict is ClaimVerdict.INSUFFICIENTLY_SUPPORTED
+    second = dataclasses.replace(
+        second,
+        assessments=(
+            dataclasses.replace(anchor, verdict=verdict, findings=findings, downgrades=codes),
+            *second.assessments[1:],
+        ),
+    )
+
+    assert carry_forward_supported_spans(first, second) is second
