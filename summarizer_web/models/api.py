@@ -62,6 +62,16 @@ class OllamaModelsResponse(ApiModel):
     models: list[OllamaModel]
 
 
+class LlamaCppHealthResponse(ApiModel):
+    """Whether a llama-server answers, what it serves, and its per-slot context."""
+
+    connected: bool
+    message: str
+    host: str
+    models: list[str] = Field(default_factory=list)
+    context_length: int | None = None
+
+
 class OpenRouterStatusResponse(ApiModel):
     """Whether the server can reach OpenRouter. The key itself is never reported."""
 
@@ -73,10 +83,11 @@ class OpenRouterStatusResponse(ApiModel):
 
 StrategyName = Literal["auto", "direct", "hierarchical"]
 SelectedStrategy = Literal["direct", "hierarchical"]
-# The web app runs Ollama (the default, so stored Runs are unchanged) or
-# OpenRouter. The OpenRouter key is read from the server's environment and is
-# never part of a Run configuration, a setting or a response.
-ProviderChoice = Literal["ollama", "openrouter"]
+# The web app runs Ollama (the default, so stored Runs are unchanged), a
+# llama-server (llama.cpp) or OpenRouter. The OpenRouter key is read from the
+# server's environment and is never part of a Run configuration, a setting or a
+# response.
+ProviderChoice = Literal["ollama", "llamacpp", "openrouter"]
 
 
 class RunConfig(ApiModel):
@@ -131,6 +142,18 @@ class RunConfig(ApiModel):
         return self
 
     @model_validator(mode="after")
+    def _llamacpp_model_is_recordable(self) -> RunConfig:
+        # The audit and the cache keys record the served name, so a name they
+        # would refuse is refused here, before any request.
+        if self.provider == "llamacpp":
+            self.model = self.model.strip()
+            if self.model and not is_model_identity(self.model):
+                raise ValueError(
+                    "model must be the name llama-server serves, as set by its --alias"
+                )
+        return self
+
+    @model_validator(mode="after")
     def _upstream_needs_openrouter(self) -> RunConfig:
         if self.openrouter_upstream and self.provider != "openrouter":
             raise ValueError("openrouter_upstream is only valid for the openrouter provider")
@@ -170,11 +193,13 @@ class RunConfigPatch(ApiModel):
 
 class SettingsResponse(ApiModel):
     ollama_host: str
+    llamacpp_host: str
     defaults: RunConfig
 
 
 class SettingsUpdate(ApiModel):
     ollama_host: str | None = None
+    llamacpp_host: str | None = None
     defaults: RunConfigPatch | None = None
 
 

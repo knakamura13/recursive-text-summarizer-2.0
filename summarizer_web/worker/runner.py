@@ -41,6 +41,7 @@ from summarizer.providers.base import (
     ProviderTimeoutError,
     RetryErrorCategory,
 )
+from summarizer.providers.llamacpp import ModelNotServedError
 from summarizer.providers.openrouter import redact_api_key
 from summarizer.providers.retrying import RetryingProvider
 from summarizer.runtime.observers import (
@@ -182,8 +183,8 @@ def classify_failure(
     """Map an Attempt's exception to a RunFailure the UI can explain (contract 6b).
 
     `provider` selects the wording for failures that name the service: an
-    unreachable host and a missing model are Ollama's, a rejected key and an
-    unreachable network are OpenRouter's.
+    unreachable host and a missing model are Ollama's or llama-server's, a
+    rejected key and an unreachable network are OpenRouter's.
     """
     detail = error_detail(error)
     if isinstance(error, ItemFailedError):
@@ -217,13 +218,30 @@ def classify_failure(
                 "OpenRouter is not reachable.",
                 "Check the network connection, then Resume.",
             )
+    elif provider == "llamacpp":
+        if any(_is_unreachable(cause) for cause in chain):
+            return failure(
+                "llamacpp_unreachable",
+                f"llama-server is not reachable at {host}.",
+                "Start llama-server or fix its host in Settings, then Resume.",
+            )
+        not_served = next((c for c in chain if isinstance(c, ModelNotServedError)), None)
+        if not_served is not None:
+            names = ", ".join(not_served.served)
+            return failure(
+                "model_not_served",
+                f"llama-server at {host} does not serve {model}."
+                + (f" It serves {names}." if names else ""),
+                f"Restart llama-server with --alias {model}, then Resume, or start a new Run "
+                "with a model it serves.",
+            )
     elif any(_is_unreachable(cause) for cause in chain):
         return failure(
             "ollama_unreachable",
             f"Ollama is not reachable at {host}.",
             "Start Ollama with `ollama serve` or fix the host in Settings, then Resume.",
         )
-    if provider != "openrouter" and any(_is_model_missing(cause) for cause in chain):
+    if provider == "ollama" and any(_is_model_missing(cause) for cause in chain):
         return failure(
             "model_not_found",
             f"Model {model} is not installed.",
@@ -542,16 +560,19 @@ def _execute(
 ) -> PipelineResult:
     text = Path(revision["canonical_path"]).read_text(encoding="utf-8")
     document = SourceDocument(text=text, source_id=revision["source_sha256"])
-    openrouter = getattr(config, "provider", "ollama") == "openrouter"
+    provider_name = getattr(config, "provider", "ollama")
     app = AppConfig(
         input_path=run_dir / "source.txt",
         output_path=run_dir / "summary.txt",
         model=config.model,
-        provider="openrouter" if openrouter else "ollama",
-        # The cache identity rejects a host for any provider but Ollama.
-        ollama_host="" if openrouter else host,
+        provider=provider_name,
+        # The cache identity rejects each host for any provider but its own.
+        ollama_host=host if provider_name == "ollama" else "",
         timeout_seconds=config.timeout_seconds,
-        openrouter_upstream=getattr(config, "openrouter_upstream", "") if openrouter else "",
+        openrouter_upstream=(
+            getattr(config, "openrouter_upstream", "") if provider_name == "openrouter" else ""
+        ),
+        llamacpp_host=host if provider_name == "llamacpp" else "",
     )
     counter = build_counter(app)
     strategy = strategy_config(config)
@@ -655,7 +676,12 @@ def run_job(run_id: str) -> str | None:
     try:
         # Provider setup belongs to preparing, so failures there name it.
         recorder.on_stage(StageEvent(StageName.PREPARING, "active"))
-        host = get_settings().ollama_host
+        settings = get_settings()
+        host = (
+            settings.llamacpp_host
+            if getattr(config, "provider", "ollama") == "llamacpp"
+            else settings.ollama_host
+        )
         observer.raise_if_stopped("before preparing")
         if revision is None:
             raise RuntimeError("the Document's source revision is missing")

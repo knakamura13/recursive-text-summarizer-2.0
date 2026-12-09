@@ -11,11 +11,17 @@
 		errors = {},
 		disabled = false,
 		openrouterKeySet = null,
+		llamacppModels = [],
+		llamacppProblem = null,
 		idPrefix
 	}: {
 		config: RunConfig;
 		/** Installed models for the select; a configured model that is missing stays selectable. */
 		models?: OllamaModel[];
+		/** Names the saved llama-server serves; a configured name it no longer serves stays selectable. */
+		llamacppModels?: string[];
+		/** Why the served names are unknown, such as an unreachable llama-server; null when known. */
+		llamacppProblem?: string | null;
 		errors?: RunConfigErrors;
 		disabled?: boolean;
 		/** Whether the server has an OpenRouter key; null while unknown, so nothing is warned early. */
@@ -24,12 +30,14 @@
 	} = $props();
 
 	const openrouter = $derived(config.provider === 'openrouter');
+	const llamacpp = $derived(config.provider === 'llamacpp');
 
 	// A model name belongs to one provider, and an upstream pin only to
 	// OpenRouter, so changing the provider swaps both for what was last entered
 	// for the other provider (empty at first) instead of carrying them across.
 	const remembered: Record<ProviderName, { model: string; upstream: string }> = {
 		ollama: { model: '', upstream: '' },
+		llamacpp: { model: '', upstream: '' },
 		openrouter: { model: '', upstream: '' }
 	};
 
@@ -97,15 +105,31 @@
 	];
 
 	function hintFor(item: AdvancedField): string {
-		if (!openrouter) return item.hint;
-		if (item.field === 'context_window') {
-			return 'Empty: use the window OpenRouter lists for the model.';
+		if (openrouter) {
+			if (item.field === 'context_window') {
+				return 'Empty: use the window OpenRouter lists for the model.';
+			}
+			if (item.field === 'max_concurrency') return 'Calls sent to OpenRouter at the same time.';
 		}
-		if (item.field === 'max_concurrency') return 'Calls sent to OpenRouter at the same time.';
+		if (llamacpp) {
+			if (item.field === 'context_window') {
+				return 'Empty: use llama-server’s context per request (its -c divided by its slots).';
+			}
+			if (item.field === 'max_concurrency') {
+				return 'Calls sent to llama-server at the same time. It answers one per slot (-np).';
+			}
+		}
 		return item.hint;
 	}
 
+	const PROVIDER_HINT: Record<ProviderName, string> = {
+		ollama: 'Runs on the Ollama host set in Settings.',
+		llamacpp: 'Runs on the llama-server set in Settings, with the model it serves.',
+		openrouter: 'The Document’s text is sent to OpenRouter, which bills each request.'
+	};
+
 	const installed = $derived(models.some((model) => model.name === config.model));
+	const served = $derived(llamacppModels.includes(config.model));
 	const advancedInvalid = $derived(ADVANCED.some(({ field }) => errors[field]));
 
 	const keyMissing = $derived(openrouter && openrouterKeySet === false);
@@ -137,13 +161,10 @@
 				aria-describedby="{idPrefix}-provider-hint"
 			>
 				<option value="ollama">Ollama</option>
+				<option value="llamacpp">llama.cpp (llama-server)</option>
 				<option value="openrouter">OpenRouter (hosted)</option>
 			</select>
-			<p class="field-hint" id="{idPrefix}-provider-hint">
-				{openrouter
-					? 'The Document’s text is sent to OpenRouter, which bills each request.'
-					: 'Runs on the Ollama host set in Settings.'}
-			</p>
+			<p class="field-hint" id="{idPrefix}-provider-hint">{PROVIDER_HINT[config.provider]}</p>
 			{#if keyMissing}
 				<p class="field-error" id="{idPrefix}-openrouter-key" role="alert">
 					The server has no OpenRouter API key. Set OPENROUTER_API_KEY in the environment it runs
@@ -169,6 +190,25 @@
 				<p class="field-hint" id="{idPrefix}-model-hint">
 					An OpenRouter model ID, for example meta-llama/llama-3.3-70b-instruct.
 				</p>
+			{:else if llamacpp}
+				<select
+					id="{idPrefix}-model"
+					bind:value={config.model}
+					{disabled}
+					aria-invalid={errors.model ? 'true' : undefined}
+					aria-describedby={describedBy('model', llamacppProblem !== null)}
+				>
+					<option value="">Choose a model</option>
+					{#if config.model && !served}
+						<option value={config.model}>{config.model} (not served now)</option>
+					{/if}
+					{#each llamacppModels as name (name)}
+						<option value={name}>{name}</option>
+					{/each}
+				</select>
+				{#if llamacppProblem}
+					<p class="field-hint" id="{idPrefix}-model-hint">{llamacppProblem}</p>
+				{/if}
 			{:else}
 				<select
 					id="{idPrefix}-model"

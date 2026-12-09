@@ -1,5 +1,6 @@
 // Pure helpers that turn a Run's progress snapshot into what the status panel shows.
 import { formatCount, formatPages, stageLabel } from '$lib/format';
+import { PROVIDER_LABEL } from '$lib/runConfig';
 import type { CurrentItem, RunConfig, RunProgress, StageName, StageProgress } from '$lib/api/types';
 
 /** Stage order of the pipeline, used when the server has not sent stage rows yet. */
@@ -128,8 +129,9 @@ export function reaskNote(item: CurrentItem): string | null {
 
 /** One-line description of a Run configuration for the Runs list. */
 export function describeConfig(config: RunConfig): string {
+	const provider = PROVIDER_LABEL[config.provider] ?? config.provider;
 	const parts = [
-		config.model || 'no model',
+		`${config.model || 'no model'} on ${provider}`,
 		`${formatCount(config.target_words)} words`,
 		config.strategy === 'auto' ? 'auto strategy' : config.strategy,
 		config.verify ? 'verified' : 'not verified'

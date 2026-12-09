@@ -1,7 +1,8 @@
-"""Persistent application settings: the Ollama host and the default run configuration.
+"""Persistent application settings: the Ollama and llama-server hosts and the
+default run configuration.
 
 Settings live in the ``settings`` table as JSON values under the keys
-``ollama_host`` and ``defaults``. Stored values are read tolerantly, so a row
+``ollama_host``, ``llamacpp_host`` and ``defaults``. Stored values are read tolerantly, so a row
 written by an older version (unknown or no longer valid fields) never breaks
 the Settings page: unknown fields are ignored and invalid ones fall back to
 their defaults.
@@ -11,11 +12,13 @@ from __future__ import annotations
 
 import json
 import sqlite3
+from collections.abc import Callable
 from typing import Any
 from urllib.parse import urlsplit
 
 from pydantic import ValidationError
 
+from summarizer.providers.llamacpp import DEFAULT_LLAMACPP_HOST
 from summarizer_web.db.connection import get_database
 from summarizer_web.errors import ApiError
 from summarizer_web.models.api import (
@@ -27,7 +30,10 @@ from summarizer_web.models.api import (
 
 DEFAULT_OLLAMA_HOST = "http://localhost:11434"
 _HOST_KEY = "ollama_host"
+_LLAMACPP_HOST_KEY = "llamacpp_host"
 _DEFAULTS_KEY = "defaults"
+_KEYS = (_HOST_KEY, _LLAMACPP_HOST_KEY, _DEFAULTS_KEY)
+_SELECT = "SELECT key, value_json FROM settings WHERE key IN (?, ?, ?)"
 _UPSERT = (
     "INSERT INTO settings (key, value_json) VALUES (?, ?) "
     "ON CONFLICT(key) DO UPDATE SET value_json = excluded.value_json"
@@ -35,30 +41,25 @@ _UPSERT = (
 
 
 def get_settings() -> SettingsResponse:
-    rows = get_database().fetchall(
-        "SELECT key, value_json FROM settings WHERE key IN (?, ?)",
-        (_HOST_KEY, _DEFAULTS_KEY),
-    )
-    return _settings_from_rows(rows)
+    return _settings_from_rows(get_database().fetchall(_SELECT, _KEYS))
 
 
 def update_settings(payload: SettingsUpdate) -> SettingsResponse:
     """Apply a partial update atomically and return the stored result.
 
-    ``ollama_host`` must be an http(s) URL. ``defaults`` is merged into the
+    Each host must be an http(s) URL. ``defaults`` is merged into the
     stored defaults: omitted or null fields keep their values and ``clear``
     resets nullable fields to null. The merged configuration must validate.
     """
     host = None if payload.ollama_host is None else normalize_ollama_host(payload.ollama_host)
+    llamacpp_host = (
+        None if payload.llamacpp_host is None else normalize_llamacpp_host(payload.llamacpp_host)
+    )
     with get_database().transaction() as connection:
-        current = _settings_from_rows(
-            connection.execute(
-                "SELECT key, value_json FROM settings WHERE key IN (?, ?)",
-                (_HOST_KEY, _DEFAULTS_KEY),
-            ).fetchall()
-        )
+        current = _settings_from_rows(connection.execute(_SELECT, _KEYS).fetchall())
         updated = SettingsResponse(
             ollama_host=host if host is not None else current.ollama_host,
+            llamacpp_host=llamacpp_host if llamacpp_host is not None else current.llamacpp_host,
             defaults=(
                 current.defaults
                 if payload.defaults is None
@@ -69,6 +70,7 @@ def update_settings(payload: SettingsUpdate) -> SettingsResponse:
             _UPSERT,
             (
                 (_HOST_KEY, json.dumps(updated.ollama_host)),
+                (_LLAMACPP_HOST_KEY, json.dumps(updated.llamacpp_host)),
                 (_DEFAULTS_KEY, updated.defaults.model_dump_json()),
             ),
         )
@@ -77,6 +79,17 @@ def update_settings(payload: SettingsUpdate) -> SettingsResponse:
 
 def normalize_ollama_host(value: str) -> str:
     """Return the host without a trailing slash, or raise 422 unless it is an http(s) URL."""
+    return _normalize_host(value, field="ollama_host", label="Ollama", example=DEFAULT_OLLAMA_HOST)
+
+
+def normalize_llamacpp_host(value: str) -> str:
+    """Return the host without a trailing slash, or raise 422 unless it is an http(s) URL."""
+    return _normalize_host(
+        value, field="llamacpp_host", label="llama-server", example=DEFAULT_LLAMACPP_HOST
+    )
+
+
+def _normalize_host(value: str, *, field: str, label: str, example: str) -> str:
     candidate = value.strip()
     parsed = urlsplit(candidate)
     try:
@@ -94,9 +107,8 @@ def normalize_ollama_host(value: str) -> str:
         raise ApiError(
             422,
             "invalid_request",
-            "The Ollama host must be an http:// or https:// URL, "
-            "for example http://localhost:11434.",
-            details={"field": "ollama_host"},
+            f"The {label} host must be an http:// or https:// URL, for example {example}.",
+            details={"field": field},
         )
     return candidate.rstrip("/")
 
@@ -135,19 +147,22 @@ def merge_run_config(current: RunConfig, patch: RunConfigPatch) -> RunConfig:
 def _settings_from_rows(rows: list[sqlite3.Row]) -> SettingsResponse:
     stored = {row["key"]: row["value_json"] for row in rows}
     return SettingsResponse(
-        ollama_host=_stored_host(stored.get(_HOST_KEY)),
+        ollama_host=_stored_host(stored.get(_HOST_KEY), normalize_ollama_host, DEFAULT_OLLAMA_HOST),
+        llamacpp_host=_stored_host(
+            stored.get(_LLAMACPP_HOST_KEY), normalize_llamacpp_host, DEFAULT_LLAMACPP_HOST
+        ),
         defaults=_stored_defaults(stored.get(_DEFAULTS_KEY)),
     )
 
 
-def _stored_host(raw: str | None) -> str:
+def _stored_host(raw: str | None, normalize: Callable[[str], str], default: str) -> str:
     if raw is None:
-        return DEFAULT_OLLAMA_HOST
+        return default
     try:
         value = json.loads(raw)
-        return normalize_ollama_host(value) if isinstance(value, str) else DEFAULT_OLLAMA_HOST
+        return normalize(value) if isinstance(value, str) else default
     except (ValueError, ApiError):
-        return DEFAULT_OLLAMA_HOST
+        return default
 
 
 def _stored_defaults(raw: str | None) -> RunConfig:

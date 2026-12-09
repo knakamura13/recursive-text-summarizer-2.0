@@ -39,7 +39,7 @@ _STAGES = frozenset(
         "verification",
     }
 )
-_PROVIDERS = frozenset({"openai", "ollama", "openrouter"})
+_PROVIDERS = frozenset({"openai", "ollama", "openrouter", "llamacpp"})
 _VERSION = re.compile(r"^[a-z][a-z0-9-]*/[1-9][0-9]*$")
 _MODEL = re.compile(
     r"^~?[A-Za-z0-9][A-Za-z0-9._/-]*(?::[A-Za-z0-9][A-Za-z0-9._/-]*)?$"
@@ -53,7 +53,8 @@ _CREDENTIAL_TOKEN = re.compile(
     r"glpat-[A-Za-z0-9_-]{20,}|hf_[A-Za-z0-9]{20,})$"
 )
 _COUNTER = re.compile(
-    r"^(?:(?:tiktoken|estimate|test|gguf|tokenizer-json):[a-z0-9][a-z0-9._-]*|utf8-conservative)$"
+    r"^(?:(?:tiktoken|estimate|test|gguf|tokenizer-json|llama-server):[a-z0-9][a-z0-9._-]*"
+    r"|utf8-conservative)$"
 )
 _WORK_ID = re.compile(
     r"^(?:[DSLVMQ][A-Za-z0-9:_-]*|editorial-final|segmentation|T?C\d{2}K\d{6})$"
@@ -275,6 +276,9 @@ class CacheDescriptor:
     # Left out of the canonical value when empty so keys for runs without it
     # stay what they were before this field existed.
     openrouter_upstream: str = ""
+    # The llama-server a llamacpp run talks to, omitted when empty like the
+    # upstream above.
+    llamacpp_host: str = ""
     _behavior_bytes: bytes = field(init=False, repr=False, compare=False)
     def __post_init__(self) -> None:
         if self.stage not in _STAGES:
@@ -287,17 +291,17 @@ class CacheDescriptor:
             raise ValueError("unsafe descriptor schema_version")
         if self.provider not in _PROVIDERS:
             raise ValueError("unsafe descriptor provider")
-        if self.provider == "ollama":
-            if not self.ollama_host.strip():
-                raise ValueError("ollama_host must not be empty for ollama provider")
-            redacted = redact_text(self.ollama_host)
-            if redacted != self.ollama_host:
-                raise ValueError("ollama_host must not contain credentials")
-            if not _HOST_URL.fullmatch(self.ollama_host):
-                raise ValueError("ollama_host must be a valid URL without credentials")
-        else:
-            if self.ollama_host:
-                raise ValueError("ollama_host must be empty for non-ollama providers")
+        for name, owner in (("ollama_host", "ollama"), ("llamacpp_host", "llamacpp")):
+            host = getattr(self, name)
+            if self.provider == owner:
+                if not host.strip():
+                    raise ValueError(f"{name} must not be empty for {owner} provider")
+                if redact_text(host) != host:
+                    raise ValueError(f"{name} must not contain credentials")
+                if not _HOST_URL.fullmatch(host):
+                    raise ValueError(f"{name} must be a valid URL without credentials")
+            elif host:
+                raise ValueError(f"{name} must be empty for non-{owner} providers")
         try:
             normalized_upstream = normalize_openrouter_upstream(self.openrouter_upstream)
         except ValueError as error:
@@ -342,6 +346,8 @@ class CacheDescriptor:
         }
         if self.openrouter_upstream:
             value["openrouter_upstream"] = self.openrouter_upstream
+        if self.llamacpp_host:
+            value["llamacpp_host"] = self.llamacpp_host
         return value
 
     def canonical_bytes(self) -> bytes:
@@ -367,11 +373,13 @@ def _descriptor_invalidation_reasons(
         previous.model,
         previous.ollama_host,
         previous.openrouter_upstream,
+        previous.llamacpp_host,
     ) != (
         current.provider,
         current.model,
         current.ollama_host,
         current.openrouter_upstream,
+        current.llamacpp_host,
     ):
         reasons.append("model_changed")
     behavior_changed = (

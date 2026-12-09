@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest';
-import type { RunProgress } from '../../src/lib/api/types';
+import type { RunConfig, RunProgress } from '../../src/lib/api/types';
 import {
 	activeStageBar,
+	describeConfig,
 	evidenceLabel,
 	liveElapsed,
 	liveEta,
@@ -120,5 +121,19 @@ describe('evidenceLabel', () => {
 		expect(evidenceLabel('S000003', null, null)).toBe('Passage 3');
 		expect(evidenceLabel('D000001', null, null)).toBe('Whole document');
 		expect(evidenceLabel('custom-id', 2, 2)).toBe('custom-id · p. 2');
+	});
+});
+
+describe('describeConfig', () => {
+	it('names the provider with the model', () => {
+		const config = {
+			provider: 'llamacpp',
+			model: 'qwen4-35b-a3b-ud-q3-k-xl',
+			target_words: 300,
+			strategy: 'auto',
+			verify: true
+		} as RunConfig;
+		expect(describeConfig(config)).toBe('qwen4-35b-a3b-ud-q3-k-xl on llama.cpp · 300 words · auto strategy · verified');
+		expect(describeConfig({ ...config, provider: 'ollama', model: 'gemma3:4b' })).toMatch(/^gemma3:4b on Ollama /);
 	});
 });

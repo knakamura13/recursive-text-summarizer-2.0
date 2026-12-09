@@ -1,13 +1,15 @@
 <script lang="ts">
 	import { onMount, tick } from 'svelte';
 	import { api, errorMessage } from '$lib/api/client';
-	import type { OllamaHealth, RunConfig } from '$lib/api/types';
+	import type { LlamaCppHealth, OllamaHealth, ProviderName, RunConfig } from '$lib/api/types';
 	import EmptyState from '$lib/components/common/EmptyState.svelte';
 	import ErrorBanner from '$lib/components/common/ErrorBanner.svelte';
 	import RunConfigFields from '$lib/components/common/RunConfigFields.svelte';
 	import Spinner from '$lib/components/common/Spinner.svelte';
-	import { formatBytes, formatRelativeTime } from '$lib/format';
+	import ServerAddress from '$lib/components/settings/ServerAddress.svelte';
+	import { formatBytes, formatCount, formatRelativeTime } from '$lib/format';
 	import { fieldErrorsFrom, runConfigPatch, validateRunConfig } from '$lib/runConfig';
+	import { llamacpp } from '$lib/stores/llamacpp.svelte';
 	import { canSummarize, models } from '$lib/stores/models.svelte';
 	import { openrouter } from '$lib/stores/openrouter.svelte';
 	import { settings } from '$lib/stores/settings.svelte';
@@ -15,12 +17,10 @@
 
 	let loadError = $state.raw<unknown>(null);
 
-	let host = $state('');
-	let hostError = $state<string | null>(null);
-	let testing = $state(false);
-	let savingHost = $state(false);
 	let health = $state.raw<OllamaHealth | null>(null);
 	let healthError = $state.raw<unknown>(null);
+	let llamaHealth = $state.raw<LlamaCppHealth | null>(null);
+	let llamaHealthError = $state.raw<unknown>(null);
 
 	let draft = $state<RunConfig | null>(null);
 	let saving = $state(false);
@@ -30,23 +30,29 @@
 	let defaultsForm: HTMLFormElement | undefined = $state();
 
 	const saved = $derived(settings.value);
-	const hostChanged = $derived(saved !== null && host.trim() !== saved.ollama_host);
 	const clientErrors = $derived(draft ? validateRunConfig(draft) : {});
 	const errors = $derived({ ...serverErrors, ...clientErrors });
 	const patch = $derived(saved && draft ? runConfigPatch(saved.defaults, draft) : null);
 	const invalid = $derived(Object.keys(clientErrors).length > 0);
+	const llamacppProblem = $derived(
+		llamacpp.error
+			? `Could not ask llama-server: ${llamacpp.error}`
+			: llamacpp.health && !llamacpp.health.connected
+				? llamacpp.health.message
+				: null
+	);
 
 	async function load() {
 		loadError = null;
 		try {
 			const value = await settings.load();
-			host = value.ollama_host;
 			draft = { ...value.defaults };
 		} catch (error) {
 			loadError = error;
 			return;
 		}
 		void checkHealth();
+		void checkLlama();
 		void models.refresh();
 		void openrouter.refresh();
 	}
@@ -65,55 +71,62 @@
 		}
 	}
 
-	function hostProblem(value: string): string | null {
+	/** Checks a typed llama-server address, or the saved one (which also refreshes the Run form's list). */
+	async function checkLlama(hostToTest?: string) {
+		llamaHealthError = null;
 		try {
-			const url = new URL(value.trim());
-			return url.protocol === 'http:' || url.protocol === 'https:'
-				? null
-				: 'Use an http:// or https:// address.';
-		} catch {
-			return 'Enter a URL such as http://localhost:11434.';
+			if (hostToTest === undefined) {
+				await llamacpp.refresh();
+				if (llamacpp.error) throw new Error(llamacpp.error);
+				llamaHealth = llamacpp.health;
+			} else {
+				llamaHealth = await api.llamacppHealth(hostToTest);
+			}
+		} catch (error) {
+			llamaHealth = null;
+			llamaHealthError = error;
 		}
 	}
 
-	async function testConnection(event: SubmitEvent) {
-		event.preventDefault();
-		hostError = hostProblem(host);
-		if (hostError) return;
-		testing = true;
-		health = null;
-		healthError = null;
-		await checkHealth(host.trim());
-		testing = false;
-	}
-
-	async function saveHost() {
-		hostError = hostProblem(host);
-		if (hostError || !hostChanged) return;
-		savingHost = true;
+	async function saveOllamaHost(address: string) {
 		healthError = null;
 		try {
-			const value = await settings.save({ ollama_host: host.trim() });
-			host = value.ollama_host;
+			const value = await settings.save({ ollama_host: address });
 			toasts.success('Ollama address saved.');
 			void models.refresh();
+			return { address: value.ollama_host };
 		} catch (error) {
-			hostError = fieldErrorsFrom(error).ollama_host ?? null;
-			if (!hostError) healthError = error;
-		} finally {
-			savingHost = false;
+			const fieldError = fieldErrorsFrom(error).ollama_host;
+			if (fieldError) return { fieldError };
+			healthError = error;
+			return { address };
+		}
+	}
+
+	async function saveLlamaHost(address: string) {
+		llamaHealthError = null;
+		try {
+			const value = await settings.save({ llamacpp_host: address });
+			toasts.success('llama-server address saved.');
+			void checkLlama();
+			return { address: value.llamacpp_host };
+		} catch (error) {
+			const fieldError = fieldErrorsFrom(error).llamacpp_host;
+			if (fieldError) return { fieldError };
+			llamaHealthError = error;
+			return { address };
 		}
 	}
 
 	let savingModel = $state<string | null>(null);
 
-	async function makeDefault(name: string) {
+	async function makeDefault(provider: ProviderName, name: string) {
 		savingModel = name;
 		try {
-			// A model tag belongs to Ollama, so making it the default selects Ollama too.
-			await settings.save({ defaults: { provider: 'ollama', model: name } });
+			// A model name belongs to one provider, so making it the default selects that provider too.
+			await settings.save({ defaults: { provider, model: name } });
 			if (draft) {
-				draft.provider = 'ollama';
+				draft.provider = provider;
 				draft.model = name;
 				draft.openrouter_upstream = '';
 			}
@@ -166,53 +179,26 @@
 	{:else}
 		<section aria-labelledby="ollama-heading">
 			<h2 id="ollama-heading">Ollama</h2>
-			<form class="host-form" novalidate onsubmit={testConnection}>
-				<div class="field">
-					<label for="ollama-host">Ollama address</label>
-					<input
-						id="ollama-host"
-						type="url"
-						inputmode="url"
-						autocomplete="off"
-						spellcheck="false"
-						placeholder="http://localhost:11434"
-						bind:value={host}
-						disabled={testing || savingHost}
-						aria-invalid={hostError ? 'true' : undefined}
-						aria-describedby={hostError ? 'ollama-host-error' : 'ollama-host-hint'}
-					/>
-					{#if hostError}
-						<p class="field-error" id="ollama-host-error">{hostError}</p>
-					{:else}
-						<p class="field-hint" id="ollama-host-hint">Where the app sends model calls.</p>
+			<ServerAddress
+				id="ollama-host"
+				label="Ollama address"
+				placeholder="http://localhost:11434"
+				saved={saved?.ollama_host ?? ''}
+				test={checkHealth}
+				save={saveOllamaHost}
+			>
+				{#snippet status()}
+					{#if healthError}
+						<ErrorBanner error={healthError} />
+					{:else if health}
+						<p class={health.connected ? 'ok' : 'bad'}>
+							{health.connected
+								? `Connected to Ollama${health.version ? ` ${health.version}` : ''} at ${health.host}.`
+								: health.message}
+						</p>
 					{/if}
-				</div>
-				<div class="host-actions">
-					<button type="submit" class="button" disabled={testing || savingHost}>
-						{#if testing}<Spinner size="sm" label="" />{/if}
-						Test connection
-					</button>
-					{#if hostChanged}
-						<button type="button" class="button primary" disabled={testing || savingHost} onclick={saveHost}>
-							{#if savingHost}<Spinner size="sm" label="" />{/if}
-							Save address
-						</button>
-					{/if}
-				</div>
-			</form>
-			<div class="health" aria-live="polite">
-				{#if testing}
-					<p class="muted">Checking the connection…</p>
-				{:else if healthError}
-					<ErrorBanner error={healthError} />
-				{:else if health}
-					<p class={health.connected ? 'ok' : 'bad'}>
-						{health.connected
-							? `Connected to Ollama${health.version ? ` ${health.version}` : ''} at ${health.host}.`
-							: health.message}
-					</p>
-				{/if}
-			</div>
+				{/snippet}
+			</ServerAddress>
 		</section>
 
 		<section aria-labelledby="models-heading">
@@ -228,7 +214,10 @@
 					Refresh
 				</button>
 			</div>
-			{#if models.error}
+			{#if models.error && health && !health.connected}
+				<!-- The Ollama section above already says why. -->
+				<p class="muted">Installed models are listed once Ollama is reachable.</p>
+			{:else if models.error}
 				<ErrorBanner error={models.error} onretry={() => models.refresh()} />
 			{:else if models.list.length === 0 && !models.loading}
 				<EmptyState
@@ -265,7 +254,7 @@
 									class="button small"
 									aria-label="Use {model.name} as the default model"
 									disabled={savingModel !== null}
-									onclick={() => makeDefault(model.name)}
+									onclick={() => makeDefault('ollama', model.name)}
 								>
 									{#if savingModel === model.name}<Spinner size="sm" label="" />{/if}
 									Use as default
@@ -275,6 +264,65 @@
 					{/each}
 				</ul>
 			{/if}
+		</section>
+
+		<section aria-labelledby="llamacpp-heading">
+			<h2 id="llamacpp-heading">llama.cpp</h2>
+			<ServerAddress
+				id="llamacpp-host"
+				label="llama-server address"
+				placeholder="http://127.0.0.1:8080"
+				saved={saved?.llamacpp_host ?? ''}
+				test={checkLlama}
+				save={saveLlamaHost}
+			>
+				{#snippet status()}
+					{#if llamaHealthError}
+						<ErrorBanner error={llamaHealthError} onretry={() => checkLlama()} />
+					{:else if llamaHealth}
+						<p class={llamaHealth.connected ? 'ok' : 'bad'}>{llamaHealth.message}</p>
+					{:else}
+						<p class="muted">Checking the connection…</p>
+					{/if}
+				{/snippet}
+			</ServerAddress>
+			{#if llamaHealth?.connected && llamaHealth.models.length > 0}
+				<ul class="models" aria-label="Models llama-server serves">
+					{#each llamaHealth.models as name (name)}
+						<li>
+							<div class="model-text">
+								<span class="model-name">{name}</span>
+								{#if llamaHealth.context_length !== null}
+									<span class="model-meta">
+										{formatCount(llamaHealth.context_length)} tokens per request
+									</span>
+								{/if}
+							</div>
+							{#if saved?.defaults.provider === 'llamacpp' && saved.defaults.model === name}
+								<span class="default-tag">Default</span>
+							{:else}
+								<button
+									type="button"
+									class="button small"
+									aria-label="Use {name} on llama-server as the default model"
+									title="New Runs use this model on llama-server"
+									disabled={savingModel !== null}
+									onclick={() => makeDefault('llamacpp', name)}
+								>
+									{#if savingModel === name}<Spinner size="sm" label="" />{/if}
+									Use as default
+								</button>
+							{/if}
+						</li>
+					{/each}
+				</ul>
+			{/if}
+			<p class="muted">
+				Start llama-server yourself with the model to run, for example
+				<code>llama-server -m model.gguf --alias my-model --jinja -c 32768</code>. Runs use the
+				name set by <code>--alias</code>, and each request gets its <code>-c</code> context divided
+				by its slots (<code>-np</code>).
+			</p>
 		</section>
 
 		<section aria-labelledby="openrouter-heading">
@@ -310,6 +358,8 @@
 					{errors}
 					disabled={saving}
 					openrouterKeySet={openrouter.keySet}
+					llamacppModels={llamacpp.models}
+					{llamacppProblem}
 					idPrefix="defaults"
 				/>
 				{#if saveError}
@@ -368,27 +418,6 @@
 		justify-content: center;
 		padding: var(--space-8);
 		color: var(--color-text-muted);
-	}
-
-	.host-form {
-		display: flex;
-		flex-wrap: wrap;
-		align-items: flex-start;
-		gap: var(--space-3);
-	}
-
-	.host-form .field {
-		flex: 1 1 18rem;
-	}
-
-	.host-form .button {
-		margin-top: 1.625rem;
-	}
-
-	.host-actions {
-		display: flex;
-		flex-wrap: wrap;
-		gap: var(--space-2);
 	}
 
 	.ok {
@@ -492,16 +521,5 @@
 			padding: var(--space-4);
 		}
 
-		.host-form .button {
-			margin-top: 0;
-		}
-
-		.host-actions {
-			width: 100%;
-		}
-
-		.host-actions .button {
-			flex: 1 1 auto;
-		}
 	}
 </style>

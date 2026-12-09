@@ -12,6 +12,14 @@ Warnings: ``ollama_unreachable`` (the installed models could not be fetched),
 ``context_window_assumed`` (the context lookup failed), ``merge_capacity`` (a merge request may not hold two leaf summaries), and
 ``budget`` when the only window known is the assumed one.
 
+For a llama.cpp Run the Ollama checks are skipped and the saved llama-server is
+asked instead. Errors: ``model_not_served`` (the server answers to other names),
+``invalid_config`` (a configured window exceeds its per-slot context). Warnings:
+``llamacpp_unreachable`` (the server could not be asked; the assumed window is
+used), ``token_counts_estimated`` when its tokenizer could not be reached. The
+window is the configured one, else the server's per-slot context, as the worker
+resolves it.
+
 For an OpenRouter Run the Ollama checks are skipped. Errors: ``openrouter_key_missing`` (the server's
 environment has no key), ``openrouter_key_rejected`` (the model listing refused it). Warnings:
 ``token_counts_estimated`` (the counts behind every estimate are not exact), ``third_party_processing``
@@ -48,12 +56,18 @@ from summarizer.budget import (
     resolve_context_window,
     select_strategy,
 )
-from summarizer.config import AppConfig, StrategyConfig
+from summarizer.config import LOCAL_SCHEMA_PROVIDERS, AppConfig, StrategyConfig
 from summarizer.hierarchy import plan_merge_request
 from summarizer.ingestion import SourceDocument
 from summarizer.merge import child_fence_tokens
 from summarizer.pipeline import leaf_segmentation, plan_run_requests
-from summarizer.providers.base import ProviderAuthenticationError, ProviderError
+from summarizer.providers.base import (
+    ProviderAuthenticationError,
+    ProviderConnectionError,
+    ProviderError,
+    ProviderTimeoutError,
+)
+from summarizer.providers.llamacpp import ModelNotServedError, SlotContextTooSmallError
 from summarizer.providers.openrouter import ContextWindowTooLargeError
 from summarizer.providers.ollama import DEFAULT_OLLAMA_CONTEXT_WINDOW
 from summarizer.segmentation import SegmentationConfig, SegmentationError, segment_document
@@ -73,7 +87,7 @@ from summarizer_web.services.ollama_service import (
     is_installed,
     model_context_length,
 )
-from summarizer_web.services import openrouter_service
+from summarizer_web.services import llamacpp_service, openrouter_service
 from summarizer_web.services.progress_service import (
     estimate_merge_calls,
     estimate_verification_calls,
@@ -90,6 +104,7 @@ _leaf_counts: OrderedDict[tuple[str, str, int, int], int] = OrderedDict()
 _leaf_counts_lock = Lock()
 
 _OPENROUTER_LISTING_TIMEOUT_SECONDS = 15.0
+_LLAMACPP_TIMEOUT_SECONDS = 5.0
 
 _FIELD_LABELS = {
     "provider": "Provider",
@@ -131,6 +146,8 @@ def run_preflight(payload: dict[str, Any]) -> PreflightResponse:
     provider = config.provider if config is not None else _raw_provider(raw_config)
     if provider == "openrouter":
         return _preflight_openrouter(config, document, model, errors, warnings)
+    if provider == "llamacpp":
+        return _preflight_llamacpp(config, document, model, errors, warnings)
 
     host = get_settings().ollama_host
     model_installed: bool | None = None
@@ -304,6 +321,103 @@ def _preflight_openrouter(
     )
 
 
+def _preflight_llamacpp(
+    config: RunConfig | None,
+    document: SourceDocument | None,
+    model: str,
+    errors: list[Notice],
+    warnings: list[Notice],
+) -> PreflightResponse:
+    """Preflight for a llama.cpp Run: the saved llama-server's names, window and tokenizer."""
+    if config is None or document is None or not model:
+        return PreflightResponse(ok=False, provider="llamacpp", errors=errors, warnings=warnings)
+    host = get_settings().llamacpp_host
+    window, source, served = _llamacpp_window(host, config, model, errors, warnings)
+    strategy = strategy_config(config)
+    if window is not None:
+        strategy = replace(strategy, context_window=window)
+    counter = resolve_token_counter(provider="llamacpp", model=model, llamacpp_host=host)
+    response = PreflightResponse(
+        ok=False,
+        provider="llamacpp",
+        context_window_tokens=resolve_context_window(
+            provider="llamacpp", model=model, explicit=strategy.context_window
+        ).tokens,
+        context_window_source=source,
+        model_installed=served,
+        token_counts_estimated=not counter.exact,
+    )
+    if any(error.code == "model_not_served" for error in errors):
+        return _finish(response, errors, warnings)
+    notice = estimate_notice(counter)
+    if notice is not None:
+        warnings.append(_warning("token_counts_estimated", notice))
+    app = AppConfig(model=model, provider="llamacpp", llamacpp_host=host)
+    return _estimate(
+        document,
+        counter,
+        config,
+        strategy=strategy,
+        app=app,
+        assumed=source == "assumed",
+        response=response,
+        errors=errors,
+        warnings=warnings,
+    )
+
+
+def _llamacpp_window(
+    host: str, config: RunConfig, model: str, errors: list[Notice], warnings: list[Notice]
+) -> tuple[int | None, str, bool | None]:
+    """Return (window, source, served) the way the worker resolves a llama.cpp Run's window."""
+    provider = llamacpp_service.create_provider(host)
+    try:
+        window = provider.configure_context_window(
+            model, config.context_window, timeout_seconds=_LLAMACPP_TIMEOUT_SECONDS
+        )
+    except ModelNotServedError as error:
+        names = ", ".join(error.served)
+        serves = f" It serves {names}." if names else ""
+        errors.append(
+            _error(
+                "model_not_served",
+                f"llama-server at {host} does not serve {model}.{serves} Choose a model it "
+                f"serves, or restart it with --alias {model}.",
+            )
+        )
+        return None, "assumed", False
+    except SlotContextTooSmallError as error:
+        errors.append(
+            _error(
+                "invalid_config",
+                f"Context window: {error.requested} tokens exceeds llama-server's per-slot "
+                f"context of {error.maximum} tokens. Lower it, or restart llama-server "
+                "with a larger -c.",
+            )
+        )
+        return config.context_window, "configured", True
+    except (ProviderConnectionError, ProviderTimeoutError):
+        warnings.append(
+            _warning(
+                "llamacpp_unreachable",
+                f"llama-server is not reachable at {host}. {llamacpp_service.START_HINT} "
+                "The model and its context window could not be checked, so the assumed "
+                f"context window of {ASSUMED_CONTEXT_WINDOW} tokens is used for these estimates.",
+            )
+        )
+        return config.context_window, "configured" if config.context_window else "assumed", None
+    except ProviderError as error:
+        warnings.append(
+            _warning(
+                "context_window_assumed",
+                f"{str(error).rstrip('.')}. The assumed context window of "
+                f"{ASSUMED_CONTEXT_WINDOW} tokens is used for these estimates.",
+            )
+        )
+        return config.context_window, "configured" if config.context_window else "assumed", None
+    return window, "configured" if config.context_window else "model", True
+
+
 def _openrouter_window(
     config: RunConfig, model: str, errors: list[Notice], warnings: list[Notice]
 ) -> tuple[int | None, str]:
@@ -384,7 +498,7 @@ def _validated_config(raw: object, errors: list[Notice]) -> RunConfig | None:
 
 def _raw_provider(raw: object) -> str:
     provider = raw.get("provider") if isinstance(raw, dict) else None
-    return "openrouter" if provider == "openrouter" else "ollama"
+    return provider if provider in ("openrouter", "llamacpp") else "ollama"
 
 
 def _raw_model(raw: object) -> str:
@@ -501,7 +615,7 @@ def _tree_estimate(
         limits,
         level=1,
         provider_schema_reserve=(
-            MAX_PROVIDER_SUMMARY_SCHEMA_JSON_BYTES if app.provider == "ollama" else 0
+            MAX_PROVIDER_SUMMARY_SCHEMA_JSON_BYTES if app.provider in LOCAL_SCHEMA_PROVIDERS else 0
         ),
     )
     # Leaves are not generated yet, so each is sized at its full output

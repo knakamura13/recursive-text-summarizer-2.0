@@ -62,6 +62,7 @@ class CacheCoordinator:
     context_window_tokens: int
     behavior: Mapping[str, object]
     openrouter_upstream: str = ""
+    llamacpp_host: str = ""
     session: CheckpointSession | None = None
     allow_unreferenced_cache: bool = True
     max_in_flight: int = 1
@@ -81,6 +82,7 @@ class CacheCoordinator:
             context_window_tokens=self.context_window_tokens,
             behavior={**self.behavior, **behavior},
             openrouter_upstream=self.openrouter_upstream,
+            llamacpp_host=self.llamacpp_host,
         )
 
     def resolve(
