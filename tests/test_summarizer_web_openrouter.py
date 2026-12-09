@@ -253,7 +253,9 @@ def test_an_explicit_window_above_the_listed_maximum_is_invalid_config(
 
     assert result["ok"] is False
     assert codes(result["errors"]) == ["invalid_config"]
-    assert "131072" in result["errors"][0]["message"]
+    [error] = result["errors"]
+    assert "131,072 tokens" in error["message"]
+    assert error["field"] == "context_window"
 
 
 def test_an_explicit_window_is_used_as_configured(

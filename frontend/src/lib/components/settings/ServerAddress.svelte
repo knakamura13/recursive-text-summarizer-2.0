@@ -8,6 +8,7 @@
 	let {
 		id,
 		label,
+		hint,
 		placeholder,
 		saved,
 		test,
@@ -17,6 +18,8 @@
 		/** Prefix for element ids, such as "ollama-host". */
 		id: string;
 		label: string;
+		/** What this address is for. Each server has its own. */
+		hint: string;
 		placeholder: string;
 		/** The stored address; the field starts with it. */
 		saved: string;
@@ -90,7 +93,7 @@
 		{#if addressError}
 			<p class="field-error" id="{id}-error">{addressError}</p>
 		{:else}
-			<p class="field-hint" id="{id}-hint">Where the app sends model calls.</p>
+			<p class="field-hint" id="{id}-hint">{hint}</p>
 		{/if}
 	</div>
 	<div class="host-actions">

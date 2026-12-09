@@ -1,12 +1,22 @@
 <script lang="ts">
-	import { onMount } from 'svelte';
+	import { onMount, tick } from 'svelte';
 	import ErrorBanner from '$lib/components/common/ErrorBanner.svelte';
 	import RunConfigFields from '$lib/components/common/RunConfigFields.svelte';
 	import Spinner from '$lib/components/common/Spinner.svelte';
 	import { api, errorMessage, isAbortError } from '$lib/api/client';
 	import type { DocumentDetail, Preflight, Run, RunConfig } from '$lib/api/types';
 	import { formatCount, formatEta, stageLabel } from '$lib/format';
-	import { fieldErrorsFrom, PROVIDER_LABEL, validateRunConfig, type RunConfigErrors } from '$lib/runConfig';
+	import {
+		FIELD_LABEL,
+		fieldErrorsFrom,
+		fieldLabel,
+		isAdvancedField,
+		noticeFieldErrors,
+		PROVIDER_LABEL,
+		validateRunConfig,
+		type RunConfigErrors,
+		type RunConfigField
+	} from '$lib/runConfig';
 	import { activity } from '$lib/stores/activity.svelte';
 	import { llamacpp } from '$lib/stores/llamacpp.svelte';
 	import { canSummarize, models } from '$lib/stores/models.svelte';
@@ -26,7 +36,7 @@
 	const WINDOW_SOURCE: Record<NonNullable<Preflight['context_window_source']>, string> = {
 		configured: 'as set in Advanced',
 		model: 'reported by the model',
-		assumed: 'assumed; the model did not report its window'
+		assumed: 'assumed, as the model did not report its window'
 	};
 
 	let config = $state<RunConfig | null>(settings.value ? { ...settings.value.defaults } : null);
@@ -38,6 +48,7 @@
 	let submitting = $state(false);
 	let submitError = $state<unknown>(null);
 	let serverFieldErrors = $state<Record<string, string>>({});
+	let startButton: HTMLButtonElement | undefined = $state();
 
 	function loadSettings() {
 		settingsError = null;
@@ -104,11 +115,28 @@
 	);
 
 	const localErrors = $derived(config ? validateRunConfig(config, { requireModel: true }) : {});
-	const fieldErrors = $derived<RunConfigErrors>({ ...serverFieldErrors, ...localErrors });
 	const valid = $derived(Object.keys(localErrors).length === 0);
 	const configKey = $derived(config ? JSON.stringify(config) : null);
 	const ready = $derived(doc.import_state === 'ready');
 	const checked = $derived(configKey !== null && checkedKey === configKey);
+	/** Messages about one field, from the rejected Start or the configuration check, shown at that field. */
+	const reportedErrors = $derived<RunConfigErrors>({
+		...(serverFieldErrors as RunConfigErrors),
+		...(checked && preflight && !preflight.ok ? noticeFieldErrors(preflight.errors) : {})
+	});
+	/** Fields to fix, named in the reasons because Advanced, where most of them sit, may be collapsed. */
+	const fieldsToFix = $derived.by((): RunConfigField[] => {
+		// A missing model has its own reason, which says how to get one.
+		const local = (Object.keys(localErrors) as RunConfigField[]).filter((field) => field !== 'model');
+		const fields = new Set([...local, ...(Object.keys(reportedErrors) as RunConfigField[])]);
+		return [...fields].filter((field) => FIELD_LABEL[field] !== undefined);
+	});
+	/** Errors of fields this form does not show. They still block Start, so the reasons spell them out. */
+	const unshownErrors = $derived(
+		Object.entries({ ...reportedErrors, ...localErrors })
+			.filter(([field, message]) => message && FIELD_LABEL[field as RunConfigField] === undefined)
+			.map(([field, message]) => `${fieldLabel(field)}: ${message}`)
+	);
 	const activeRun = $derived(activity.activeRun);
 
 	$effect(() => {
@@ -143,7 +171,7 @@
 		serverFieldErrors = {};
 	});
 
-	type Reason = { text: string; pending?: boolean } | { run: Run };
+	type Reason = { text: string; pending?: boolean } | { run: Run } | { fields: RunConfigField[] };
 
 	const reasons = $derived.by((): Reason[] => {
 		const list: Reason[] = [];
@@ -151,7 +179,7 @@
 		if (doc.import_state === 'failed') list.push({ text: 'The Import failed, so there is no text to summarize.' });
 		if (config === null) return [...list, { text: 'Loading the default settings…', pending: true }];
 		if (!config.model && config.provider === 'openrouter') {
-			list.push({ text: 'Enter an OpenRouter model name such as vendor/model.' });
+			list.push({ text: 'Enter an OpenRouter model ID such as vendor/model.' });
 		} else if (!config.model && config.provider === 'llamacpp') {
 			list.push({
 				text:
@@ -180,7 +208,8 @@
 			list.push({ text: openrouter.status?.message ?? 'The server has no OpenRouter API key.' });
 		}
 		if (activeRun) list.push({ run: activeRun });
-		if (Object.keys(localErrors).some((field) => field !== 'model')) list.push({ text: 'Fix the settings marked below.' });
+		if (fieldsToFix.length > 0) list.push({ fields: fieldsToFix });
+		for (const text of unshownErrors) list.push({ text });
 		if (ready && valid && !activeRun) {
 			if (!checked) list.push({ text: 'Checking the configuration…', pending: true });
 			else if (preflightError) {
@@ -190,6 +219,8 @@
 				for (const error of preflight.errors) {
 					// The missing key is already listed above, from the status check.
 					if (error.code === 'openrouter_key_missing' && openrouter.keySet === false) continue;
+					// A message about one field shows at that field, and the field is named above.
+					if (error.field && FIELD_LABEL[error.field as RunConfigField] !== undefined) continue;
 					list.push({ text: error.message });
 				}
 				if (preflight.errors.length === 0) list.push({ text: 'The configuration check did not pass.' });
@@ -211,13 +242,26 @@
 		submitError = null;
 		try {
 			const run = await api.createRun(doc.document_id, $state.snapshot(config), newIdempotencyKey());
+			// The parent replaces this form with the new Run's status and moves focus there.
 			onstarted(run);
 		} catch (error) {
 			submitError = error;
 			serverFieldErrors = fieldErrorsFrom(error);
+			submitting = false;
+			// The button was disabled while starting, which dropped focus. Give it back.
+			await tick();
+			startButton?.focus();
 		} finally {
 			submitting = false;
 		}
+	}
+
+	/** Moves focus to a field named in the reasons, opening Advanced when it is there. */
+	function focusField(field: RunConfigField) {
+		const element = document.getElementById(`start-${field}`);
+		const details = element?.closest('details');
+		if (details && !details.open) details.open = true;
+		element?.focus();
 	}
 </script>
 
@@ -225,7 +269,12 @@
 	<div class="head">
 		<h2 id="start-run-title">Start a Run</h2>
 		{#if oncancel}
-			<button type="button" class="button ghost small" onclick={oncancel}>Back to the latest Run</button>
+			<button
+				type="button"
+				class="button ghost small"
+				title="Leave this form and show the latest Run"
+				onclick={oncancel}>Back to the latest Run</button
+			>
 		{/if}
 	</div>
 
@@ -250,12 +299,13 @@
 	{/if}
 
 	{#if config}
+		<!-- The missing OpenRouter key blocks Start, so the reasons below say it, once. -->
 		<RunConfigFields
 			bind:config
 			models={models.list}
-			errors={fieldErrors}
+			errors={localErrors}
+			{reportedErrors}
 			disabled={submitting}
-			openrouterKeySet={openrouter.keySet}
 			llamacppModels={llamacpp.models}
 			{llamacppProblem}
 			idPrefix="start"
@@ -274,7 +324,7 @@
 		{:else if preflight}
 			<dl class="facts">
 				{#if preflight.selected_strategy}
-					<div><dt>Strategy</dt><dd>{preflight.selected_strategy === 'direct' ? 'Direct (one call)' : 'Hierarchical'}</dd></div>
+					<div><dt>Strategy</dt><dd>{preflight.selected_strategy === 'direct' ? 'Direct' : 'Hierarchical'}</dd></div>
 				{/if}
 				{#if preflight.context_window_tokens !== null}
 					<div>
@@ -297,7 +347,8 @@
 						</dd>
 					</div>
 				{/if}
-				{#if preflight.estimated_leaf_count !== null}
+				<!-- Direct reads the whole Document in one call, so there are no segments to count. -->
+				{#if preflight.estimated_leaf_count !== null && preflight.selected_strategy !== 'direct'}
 					<div><dt>Segments</dt><dd>about {formatCount(preflight.estimated_leaf_count)}</dd></div>
 				{/if}
 				{#if preflight.estimated_model_calls !== null}
@@ -319,7 +370,14 @@
 	{/if}
 
 	<div class="submit">
-		<button type="submit" class="button primary" disabled={reasons.length > 0} aria-describedby="start-reasons">
+		<button
+			bind:this={startButton}
+			type="submit"
+			class="button primary"
+			disabled={reasons.length > 0}
+			title="Start summarizing this Document with these settings"
+			aria-describedby="start-reasons"
+		>
 			{submitting ? 'Starting…' : 'Start Run'}
 		</button>
 		<ul class="reasons" id="start-reasons" aria-live="polite">
@@ -329,8 +387,18 @@
 						Another Run is active:
 						<a href="/documents/{encodeURIComponent(reason.run.document_id)}?run={encodeURIComponent(reason.run.run_id)}"
 							>{reason.run.document_title}</a
-						>{#if reason.run.progress?.stage}{` · ${stageLabel(reason.run.progress.stage)}`}{/if}{#if reason.run.progress?.eta_seconds != null}{` · ${formatEta(reason.run.progress.eta_seconds)}`}{/if}.
+						>{#if reason.run.progress?.stage}{`, ${stageLabel(reason.run.progress.stage)}`}{/if}{#if reason.run.progress?.eta_seconds != null}{`, ${formatEta(reason.run.progress.eta_seconds)}`}{/if}.
 						Only one Run can be active at a time.
+					</li>
+				{:else if 'fields' in reason}
+					<li>
+						Fix {reason.fields.length === 1 ? 'this setting' : 'these settings'}:
+						{#each reason.fields as field, index (field)}{index > 0 ? ', ' : ''}<button
+								type="button"
+								class="field-link"
+								title="Go to {FIELD_LABEL[field]}"
+								onclick={() => focusField(field)}>{FIELD_LABEL[field]}</button
+							>{isAdvancedField(field) ? ' in Advanced' : ''}{/each}.
 					</li>
 				{:else}
 					<li class:pending={reason.pending}>{reason.text}</li>
@@ -435,5 +503,27 @@
 
 	.blocked {
 		color: var(--color-text);
+	}
+
+	/* A field named in the reasons, styled as a link that moves focus to it. */
+	.field-link {
+		padding: 0;
+		border: 0;
+		background: none;
+		color: var(--color-text);
+		font: inherit;
+		text-decoration: underline;
+		text-decoration-color: var(--color-border-strong);
+		text-underline-offset: 0.18em;
+		cursor: pointer;
+		transition: text-decoration-color 120ms ease;
+	}
+
+	.field-link:hover {
+		text-decoration-color: var(--color-accent);
+	}
+
+	.field-link:active {
+		opacity: 0.7;
 	}
 </style>

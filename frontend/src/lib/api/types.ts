@@ -13,6 +13,8 @@ export interface Notice {
 	code: string;
 	message: string;
 	severity: 'info' | 'warning' | 'error';
+	/** The RunConfig field the message is about, so a form can show it at that field. */
+	field?: string | null;
 }
 
 // --- Ollama ---------------------------------------------------------------
