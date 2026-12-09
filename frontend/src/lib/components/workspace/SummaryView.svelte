@@ -101,7 +101,7 @@
 		const first = sentence.evidence.find((ref) => ref.start !== null && ref.end !== null);
 		if (!first || ranges.length === 0) return;
 		if (ranges.length === 1) {
-			onshow(ranges[0], `Evidence: ${evidenceLabel(first.segment_id, first.page_start, first.page_end)}`);
+			onshow(ranges[0], `Evidence: ${evidenceLabel(first.segment_id, first.page_start, first.page_end, first.segment_label)}`);
 		} else {
 			onshow(ranges, `Evidence: ${ranges.length} passages`);
 		}
@@ -224,7 +224,7 @@
 				<h3>Sources</h3>
 				<ul>
 					{#each summary.citations as citation (citation.citation_id)}
-						{@const label = `[${citation.citation_id}] ${evidenceLabel(citation.segment_id, citation.page_start, citation.page_end)}`}
+						{@const label = `[${citation.citation_id}] ${evidenceLabel(citation.segment_id, citation.page_start, citation.page_end, citation.segment_label)}`}
 						<li>
 							{#if citation.start !== null && citation.end !== null}
 								{@const range = { start: citation.start, end: citation.end }}

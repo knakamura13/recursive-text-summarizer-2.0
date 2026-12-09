@@ -214,4 +214,32 @@ describe('SummaryView', () => {
 		await fireEvent.click(screen.getByRole('button', { name: 'Show all 3 passages' }));
 		expect(onshow).toHaveBeenCalledWith(all, 'Evidence: 3 passages');
 	});
+
+	it('labels evidence and citations with the segment the server names', async () => {
+		const passage = {
+			segment_id: 'S000003',
+			segment_label: 'Segment 2',
+			quote: 'north pier',
+			quote_found: true,
+			start: 90,
+			end: 100,
+			page_start: null,
+			page_end: null
+		};
+		const { onshow } = setup(
+			makeSummary({
+				sentences: [sentence(0, 0, 'The pier cracked.', { verdict: 'supported', evidence: [passage] })],
+				citations: [
+					{ citation_id: '1', segment_id: 'S000002', segment_label: 'Segment 2', start: 50, end: 120, page_start: null, page_end: null }
+				],
+				verification_state: 'completed'
+			})
+		);
+
+		await fireEvent.click(screen.getByRole('button', { name: 'The pier cracked.' }));
+		expect(onshow).toHaveBeenLastCalledWith({ start: 90, end: 100 }, 'Evidence: Segment 2');
+		expect(screen.getByRole('button', { name: /north pier.*Segment 2/ })).toBeInTheDocument();
+		expect(screen.queryByText(/Segment 3/)).toBeNull();
+		expect(screen.getByRole('button', { name: '[1] Segment 2' })).toBeInTheDocument();
+	});
 });

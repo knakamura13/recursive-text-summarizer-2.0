@@ -354,6 +354,8 @@ export interface Tree {
 
 export interface EvidenceRef {
 	segment_id: string;
+	/** The segment as the tree names it; a verification passage takes its leaf segment's name. Absent from older servers. */
+	segment_label?: string | null;
 	quote: string | null;
 	quote_found: boolean;
 	start: number | null;
@@ -414,6 +416,8 @@ export interface NodeDetail {
 export interface SummaryCitation {
 	citation_id: string;
 	segment_id: string;
+	/** As EvidenceRef.segment_label. */
+	segment_label?: string | null;
 	start: number | null;
 	end: number | null;
 	page_start: number | null;

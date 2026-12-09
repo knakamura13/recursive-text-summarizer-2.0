@@ -439,12 +439,15 @@ class _RunContext:
         elif quote is not None and segment is not None and self.text is not None:
             located = _find_quote(self.text, quote, segment)
         if located is None and segment is None:
-            return EvidenceRef(segment_id=segment_id, quote=quote)
+            return EvidenceRef(
+                segment_id=segment_id, segment_label=self.segment_name(segment_id), quote=quote
+            )
         found = located is not None
         begin, finish = located if located is not None else (segment.core_start, segment.core_end)
         page_start, page_end = self.page_span(begin, finish)
         return EvidenceRef(
             segment_id=segment_id,
+            segment_label=self.segment_name(segment_id),
             quote=quote,
             quote_found=found,
             start=begin,
@@ -595,6 +598,7 @@ def _run_section(context: _RunContext, record: dict[str, Any]) -> RunSection:
             SummaryCitation(
                 citation_id=str(len(citations) + 1),
                 segment_id=segment_id,
+                segment_label=context.segment_name(segment_id),
                 start=segment.core_start if segment else None,
                 end=segment.core_end if segment else None,
                 page_start=item["page_start"] if type(item.get("page_start")) is int else None,
@@ -915,6 +919,7 @@ def _citations(context: _RunContext, raw_summary: str) -> list[SummaryCitation]:
             SummaryCitation(
                 citation_id=str(len(citations) + 1),
                 segment_id=segment_id,
+                segment_label=context.segment_name(segment_id),
                 start=segment.core_start if segment else None,
                 end=segment.core_end if segment else None,
                 page_start=page_start,

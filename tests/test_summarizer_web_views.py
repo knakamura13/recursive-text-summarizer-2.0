@@ -183,6 +183,7 @@ def test_node_detail_locates_quotes_inside_the_cited_segment_only(
     unknown = node["annotations"][1]["evidence"][0]
     assert unknown == {
         "segment_id": "S000009",
+        "segment_label": "Segment 9",
         "quote": "1997",
         "quote_found": False,
         "start": None,

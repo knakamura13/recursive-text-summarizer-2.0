@@ -146,9 +146,18 @@ export function segmentName(segmentId: string): string {
 	return match[1] === 'D' ? 'Whole Document' : `Segment ${match[2]}`;
 }
 
-/** "Segment 3, pp. 4–5" style label for an evidence reference. */
-export function evidenceLabel(segmentId: string, pageStart: number | null, pageEnd: number | null): string {
+/**
+ * "Segment 3, pp. 4–5" style label for an evidence reference. `segmentLabel` is the server's
+ * name for the segment, which resolves verification passages to their leaf segment; the id is
+ * only a fallback for data from older servers.
+ */
+export function evidenceLabel(
+	segmentId: string,
+	pageStart: number | null,
+	pageEnd: number | null,
+	segmentLabel?: string | null
+): string {
 	const pages = formatPages(pageStart, pageEnd);
-	const name = segmentName(segmentId);
+	const name = segmentLabel || segmentName(segmentId);
 	return pages ? `${name}, ${pages}` : name;
 }

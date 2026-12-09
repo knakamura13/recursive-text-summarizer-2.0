@@ -15,7 +15,7 @@
 {#if evidence.length > 0}
 	<ul class="evidence">
 		{#each evidence as ref, i (i)}
-			{@const where = evidenceLabel(ref.segment_id, ref.page_start, ref.page_end)}
+			{@const where = evidenceLabel(ref.segment_id, ref.page_start, ref.page_end, ref.segment_label)}
 			<li>
 				{#if ref.start !== null && ref.end !== null}
 					{@const range = { start: ref.start, end: ref.end }}
