@@ -33,6 +33,8 @@ class Notice(ApiModel):
     code: str
     message: str
     severity: Literal["info", "warning", "error"] = "info"
+    # The RunConfig field the message is about, so a form can show it at that field.
+    field: str | None = None
 
 
 class HealthResponse(ApiModel):
@@ -486,6 +488,9 @@ class EvidenceRef(ApiModel):
     it was found in the segment, otherwise the segment core."""
 
     segment_id: str
+    # The segment as the tree names it ("Segment 3", "Whole Document"). A
+    # verification passage carries its own id but takes its leaf segment's name.
+    segment_label: str | None = None
     quote: str | None = None
     quote_found: bool = False
     start: int | None = None
@@ -551,6 +556,8 @@ class NodeDetailResponse(ApiModel):
 class SummaryCitation(ApiModel):
     citation_id: str
     segment_id: str
+    # Named as EvidenceRef.segment_label is.
+    segment_label: str | None = None
     start: int | None = None
     end: int | None = None
     page_start: int | None = None

@@ -54,7 +54,7 @@
 	}
 </script>
 
-<Dialog bind:open title="Import documents" size="lg">
+<Dialog bind:open title="Import Documents" size="lg">
 	<div
 		class="dropzone"
 		class:dragging
@@ -85,7 +85,7 @@
 			/>
 			Choose files
 		</label>
-		<p class="formats">{SUPPORTED_FORMATS}. Up to 500 MiB each.</p>
+		<p class="formats">{SUPPORTED_FORMATS}. Up to 500 MB each.</p>
 	</div>
 
 	{#if onpaste}
@@ -112,7 +112,7 @@
 				Clear finished
 			</button>
 		{/if}
-		<button type="button" class="button primary" onclick={() => (open = false)}>Done</button>
+		<button type="button" class="button primary" onclick={() => (open = false)}>Close</button>
 	{/snippet}
 </Dialog>
 

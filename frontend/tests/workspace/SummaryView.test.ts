@@ -154,4 +154,92 @@ describe('SummaryView', () => {
 		expect(blocks()).toEqual(['p: The deck spans 200 feet. | It was inspected in 1998.', 'p: The pier cracked.']);
 		expect(within(screen.getByRole('article', { name: 'Summary' })).queryAllByRole('heading')).toEqual([]);
 	});
+
+	it('keeps the most severe note above the summary and folds the rest away', () => {
+		setup(
+			makeSummary({
+				sentences: [sentence(0, 0, 'The deck spans 200 feet.')],
+				notices: [
+					{ code: 'a', message: 'An info note.', severity: 'info' },
+					{ code: 'b', message: 'A warning note.', severity: 'warning' },
+					{ code: 'c', message: 'Another info note.', severity: 'info' },
+					{ code: 'd', message: 'A third info note.', severity: 'info' },
+					{ code: 'e', message: 'A fourth info note.', severity: 'info' }
+				]
+			})
+		);
+
+		const article = screen.getByRole('article', { name: 'Summary' });
+		const folded = article.querySelector('details.more-notes');
+		expect(folded).not.toBeNull();
+		expect(folded).not.toHaveAttribute('open');
+		expect(within(folded as HTMLElement).getByText('4 more notes')).toBeInTheDocument();
+		const shown = Array.from(article.querySelectorAll('.notice'))
+			.filter((note) => !note.closest('details'))
+			.map((note) => note.textContent);
+		expect(shown).toEqual(['A warning note.']);
+	});
+
+	it('highlights every source passage of a selected sentence, not only the first', async () => {
+		const evidence = (start: number, end: number) => ({
+			segment_id: 'D000001',
+			quote: `quote ${start}`,
+			quote_found: true,
+			start,
+			end,
+			page_start: null,
+			page_end: null
+		});
+		const { onshow } = setup(
+			makeSummary({
+				sentences: [
+					sentence(0, 0, 'The deck spans 200 feet.', {
+						verdict: 'supported',
+						evidence: [evidence(10, 20), evidence(40, 50), evidence(70, 80)]
+					})
+				],
+				verification_state: 'completed'
+			})
+		);
+
+		await fireEvent.click(screen.getByRole('button', { name: 'The deck spans 200 feet.' }));
+		const all = [
+			{ start: 10, end: 20 },
+			{ start: 40, end: 50 },
+			{ start: 70, end: 80 }
+		];
+		expect(onshow).toHaveBeenLastCalledWith(all, 'Evidence: 3 passages');
+
+		onshow.mockClear();
+		await fireEvent.click(screen.getByRole('button', { name: 'Show all 3 passages' }));
+		expect(onshow).toHaveBeenCalledWith(all, 'Evidence: 3 passages');
+	});
+
+	it('labels evidence and citations with the segment the server names', async () => {
+		const passage = {
+			segment_id: 'S000003',
+			segment_label: 'Segment 2',
+			quote: 'north pier',
+			quote_found: true,
+			start: 90,
+			end: 100,
+			page_start: null,
+			page_end: null
+		};
+		const { onshow } = setup(
+			makeSummary({
+				sentences: [sentence(0, 0, 'The pier cracked.', { verdict: 'supported', evidence: [passage] })],
+				citations: [
+					{ citation_id: '1', segment_id: 'S000002', segment_label: 'Segment 2', start: 50, end: 120, page_start: null, page_end: null }
+				],
+				verification_state: 'completed'
+			})
+		);
+
+		await fireEvent.click(screen.getByRole('button', { name: 'The pier cracked.' }));
+		expect(onshow).toHaveBeenLastCalledWith({ start: 90, end: 100 }, 'Evidence: Segment 2');
+		expect(screen.getByRole('button', { name: /north pier.*Segment 2/ })).toBeInTheDocument();
+		expect(screen.queryByText(/Segment 3/)).toBeNull();
+		expect(screen.getByRole('button', { name: '[1] Segment 2' })).toBeInTheDocument();
+	});
 });

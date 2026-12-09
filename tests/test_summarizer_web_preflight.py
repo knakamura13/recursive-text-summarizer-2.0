@@ -213,7 +213,8 @@ def test_a_configured_window_above_the_model_maximum_is_invalid(
 
     assert too_large["ok"] is False
     assert _codes(too_large["errors"]) == ["invalid_config"]
-    assert "8192" in too_large["errors"][0]["message"]
+    assert "8,192 tokens" in too_large["errors"][0]["message"]
+    assert too_large["errors"][0]["field"] == "context_window"
     assert too_large["context_window_source"] == "configured"
     assert (fits["ok"], fits["context_window_tokens"], fits["context_window_source"]) == (
         True,
@@ -231,6 +232,8 @@ def test_budget_failures_block_the_run(client: TestClient, ollama: FakeOllama) -
     assert direct["ok"] is False
     assert _codes(direct["errors"]) == ["budget"]
     assert direct["selected_strategy"] is None
+    # The hint names the strategies as the Strategy field does.
+    assert "Choose the Automatic or Hierarchical strategy" in direct["errors"][0]["message"]
     # 8192 tokens leave leaves room but not the merge instructions.
     assert _codes(tiny_window["errors"]) == ["budget"]
     assert tiny_window["selected_strategy"] == "hierarchical"
