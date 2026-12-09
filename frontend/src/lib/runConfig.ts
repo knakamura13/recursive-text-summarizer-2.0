@@ -1,7 +1,7 @@
 // Client-side checks and merge patches for RunConfig, mirroring the limits of
 // summarizer_web/models/api.py so forms can explain a bad value before saving.
 import { ApiError } from '$lib/api/client';
-import type { ClearableConfigField, RunConfig, RunConfigPatch } from '$lib/api/types';
+import type { ClearableConfigField, ProviderName, RunConfig, RunConfigPatch } from '$lib/api/types';
 import { formatCount } from '$lib/format';
 
 export type RunConfigField = keyof RunConfig;
@@ -14,6 +14,13 @@ export interface NumberLimit {
 	/** Empty means "automatic" (null). */
 	nullable: boolean;
 }
+
+/** The provider's name as the app shows it. */
+export const PROVIDER_LABEL: Record<ProviderName, string> = {
+	ollama: 'Ollama',
+	llamacpp: 'llama.cpp',
+	openrouter: 'OpenRouter'
+};
 
 export const RUN_CONFIG_LIMITS = {
 	target_words: { min: 25, max: 5000, integer: true, nullable: false },
@@ -62,6 +69,13 @@ export function validateRunConfig(
 		!MODEL_IDENTITY.test(config.model.trim())
 	) {
 		errors.model = 'Use a model ID such as vendor/model, with at most one :variant tag.';
+	}
+	if (
+		config.provider === 'llamacpp' &&
+		config.model.trim() &&
+		!MODEL_IDENTITY.test(config.model.trim())
+	) {
+		errors.model = 'Use the name llama-server serves, as set by its --alias.';
 	}
 	if (config.openrouter_upstream.trim()) {
 		if (config.provider !== 'openrouter') {

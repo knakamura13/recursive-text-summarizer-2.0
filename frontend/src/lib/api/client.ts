@@ -21,6 +21,7 @@ import type {
 	NodeDetail,
 	OllamaHealth,
 	OllamaModel,
+	LlamaCppHealth,
 	OpenRouterStatus,
 	Preflight,
 	Run,
@@ -305,6 +306,10 @@ export const api = {
 	async ollamaModels(): Promise<OllamaModel[]> {
 		return (await request<{ models: OllamaModel[] }>('/ollama/models')).models;
 	},
+	llamacppHealth: (host?: string): Promise<LlamaCppHealth> =>
+		request<LlamaCppHealth>(
+			host === undefined ? '/llamacpp/health' : `/llamacpp/health?host=${encodeURIComponent(host)}`
+		),
 	openrouterStatus: (): Promise<OpenRouterStatus> =>
 		request<OpenRouterStatus>('/openrouter/health'),
 

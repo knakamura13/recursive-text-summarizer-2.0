@@ -30,6 +30,7 @@ def test_fresh_install_reports_the_local_host_and_default_config(client: TestCli
     assert response.status_code == 200
     assert response.json() == {
         "ollama_host": "http://localhost:11434",
+        "llamacpp_host": "http://127.0.0.1:8080",
         "defaults": RunConfig().model_dump(mode="json"),
     }
 

@@ -24,6 +24,15 @@ export interface OllamaHealth {
 	version: string | null;
 }
 
+/** A llama-server's answer: the names it serves and its per-slot context. */
+export interface LlamaCppHealth {
+	connected: boolean;
+	message: string;
+	host: string;
+	models: string[];
+	context_length: number | null;
+}
+
 export interface OpenRouterStatus {
 	/** Whether the server's environment has a key. The key itself is never reported. */
 	key_set: boolean;
@@ -41,7 +50,7 @@ export interface OllamaModel {
 
 // --- Run configuration and settings ---------------------------------------
 
-export type ProviderName = 'ollama' | 'openrouter';
+export type ProviderName = 'ollama' | 'llamacpp' | 'openrouter';
 export type StrategyName = 'auto' | 'direct' | 'hierarchical';
 export type SelectedStrategy = 'direct' | 'hierarchical';
 
@@ -76,11 +85,13 @@ export type RunConfigPatch = Partial<RunConfig> & { clear?: ClearableConfigField
 
 export interface Settings {
 	ollama_host: string;
+	llamacpp_host: string;
 	defaults: RunConfig;
 }
 
 export interface SettingsUpdate {
 	ollama_host?: string;
+	llamacpp_host?: string;
 	defaults?: RunConfigPatch;
 }
 

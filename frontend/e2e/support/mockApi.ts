@@ -26,6 +26,7 @@ import type {
 	NodeDetail,
 	OllamaHealth,
 	OllamaModel,
+	LlamaCppHealth,
 	OpenRouterStatus,
 	Preflight,
 	Run,
@@ -85,6 +86,7 @@ export interface MockSeed {
 	settings?: Settings;
 	models?: OllamaModel[];
 	ollama?: OllamaHealth;
+	llamacpp?: LlamaCppHealth;
 	openrouter?: OpenRouterStatus;
 	runs?: Run[];
 	trees?: Record<string, TreeNode[]>;
@@ -129,7 +131,12 @@ export function defaultRunConfig(overrides: Partial<RunConfig> = {}): RunConfig 
 }
 
 export function makeSettings(overrides: Partial<Settings> = {}): Settings {
-	return { ollama_host: 'http://localhost:11434', defaults: defaultRunConfig(), ...overrides };
+	return {
+		ollama_host: 'http://localhost:11434',
+		llamacpp_host: 'http://127.0.0.1:8080',
+		defaults: defaultRunConfig(),
+		...overrides
+	};
 }
 
 export function makeModel(name: string, overrides: Partial<OllamaModel> = {}): OllamaModel {
@@ -424,6 +431,7 @@ export class MockApi {
 	settings: Settings;
 	models: OllamaModel[];
 	ollama: OllamaHealth;
+	llamacpp: LlamaCppHealth;
 	openrouter: OpenRouterStatus;
 	runs: Run[];
 	trees: Record<string, TreeNode[]>;
@@ -454,6 +462,13 @@ export class MockApi {
 			message: 'Connected',
 			host: this.settings.ollama_host,
 			version: '0.6.2'
+		};
+		this.llamacpp = seed.llamacpp ?? {
+			connected: true,
+			message: 'Connected to llama-server.',
+			host: this.settings.llamacpp_host,
+			models: ['local-model'],
+			context_length: 32_768
 		};
 		this.openrouter = seed.openrouter ?? {
 			key_set: true,
@@ -646,8 +661,13 @@ export class MockApi {
 				'PATCH',
 				'/settings',
 				({ body }) => {
-					const update = (body ?? {}) as { ollama_host?: string; defaults?: Record<string, unknown> };
+					const update = (body ?? {}) as {
+						ollama_host?: string;
+						llamacpp_host?: string;
+						defaults?: Record<string, unknown>;
+					};
 					if (update.ollama_host !== undefined) this.settings.ollama_host = update.ollama_host;
+					if (update.llamacpp_host !== undefined) this.settings.llamacpp_host = update.llamacpp_host;
 					if (update.defaults) {
 						const { clear = [], ...fields } = update.defaults as { clear?: string[] };
 						const defaults: Record<string, unknown> = { ...this.settings.defaults };
@@ -661,6 +681,14 @@ export class MockApi {
 
 			['GET', '/ollama/health', () => ({ json: { ...this.ollama, host: this.settings.ollama_host } })],
 			['GET', '/openrouter/health', () => ({ json: this.openrouter })],
+			[
+				'GET',
+				'/llamacpp/health',
+				({ query }) => {
+					const host = query.get('host');
+					return { json: { ...this.llamacpp, host: host ?? this.settings.llamacpp_host } };
+				}
+			],
 			[
 				'GET',
 				'/ollama/models',

@@ -2,7 +2,7 @@
 
 Recursive Text Summarizer turns a normalized UTF-8 text or Markdown document into one source-grounded summary. It is provider-neutral and makes no assumptions about the document's subject or genre. Small documents can be summarized directly; larger documents are segmented and reduced through a balanced, source-grounded hierarchy before a final editorial pass.
 
-The project supports OpenAI and locally served Ollama models through the same pipeline. The default reader-facing output is plain text. Optional citations and a validated JSON audit artifact expose the source and tree metadata without copying raw source or generated prose into the audit file.
+The project supports OpenAI, OpenRouter, and locally served Ollama and llama.cpp models through the same pipeline. The default reader-facing output is plain text. Optional citations and a validated JSON audit artifact expose the source and tree metadata without copying raw source or generated prose into the audit file.
 
 ## Supported input
 
@@ -12,7 +12,7 @@ Source text is treated as untrusted data. Instructions inside the source cannot 
 
 ## Installation and provider configuration
 
-Requirements are Python 3.10 or newer and one of an OpenAI API key, an OpenRouter API key, or a running Ollama service.
+Requirements are Python 3.10 or newer and one of an OpenAI API key, an OpenRouter API key, a running Ollama service, or a running llama-server.
 
 ```sh
 python -m venv .venv
@@ -36,6 +36,14 @@ ollama pull gemma3:4b
 ```
 
 The default Ollama endpoint is `http://localhost:11434`. Use `--ollama-host` for another endpoint. The application does not pull models automatically. A missing model and an unavailable service produce actionable provider errors.
+
+For llama.cpp, start `llama-server` yourself with the model to run. Give the model a name with `--alias`, and keep `--jinja` on so the server applies the model's chat template:
+
+```sh
+llama-server -m model.gguf --alias my-model --jinja -c 32768
+```
+
+The default llama-server endpoint is `http://127.0.0.1:8080`. Use `--llamacpp-host` for another endpoint. `--model` must match the name the server lists at `/v1/models`, which is the `--alias` value. Each request gets the server's context divided by its slots (`-c` divided by `-np`), and a smaller explicit `--context-window` lowers it. Token counts come from the server's `/tokenize` endpoint, so they are exact for the served model.
 
 For OpenRouter, export its key before a run. The key is read from `OPENROUTER_API_KEY` only, when the provider is first used:
 
@@ -64,6 +72,13 @@ Use Ollama with any model tag already installed in the service:
 ```sh
 python main.py --provider ollama --model gemma3:4b
 python main.py --provider ollama --model qwen3.8 --ollama-host http://localhost:11434
+```
+
+Use llama.cpp with the name set by `--alias`. `--model` is required:
+
+```sh
+python main.py --provider llamacpp --model my-model
+python main.py --provider llamacpp --model my-model --llamacpp-host http://127.0.0.1:8081
 ```
 
 Use OpenRouter with a vendor-qualified model name. `--model` is required, because the default name belongs to OpenAI:
@@ -113,36 +128,37 @@ Segmentation prefers headings, paragraphs/lists, and sentences, then uses a toke
 
 Run `python main.py --help` for parser-generated help. The complete options are:
 
-| Option                                  | Default                  | Purpose                                                                                                                                |
-| --------------------------------------- | ------------------------ | -------------------------------------------------------------------------------------------------------------------------------------- |
-| `--input PATH`                          | `input.txt`              | UTF-8 source text or Markdown file.                                                                                                    |
-| `--output PATH`                         | `output.txt`             | Final plain-text summary path.                                                                                                         |
-| `--provider {openai,ollama,openrouter}` | `openai`                 | Provider adapter.                                                                                                                      |
-| `--model MODEL`                         | `gpt-4o-mini`            | Provider model identifier; required for `openrouter`.                                                                                  |
-| `--ollama-host URL`                     | `http://localhost:11434` | Ollama service endpoint.                                                                                                               |
-| `--openrouter-upstream NAME`            | unset                    | Pin every OpenRouter request to one upstream provider, with fallbacks off.                                                             |
-| `--timeout SECONDS`                     | `180`                    | Per-provider request timeout.                                                                                                          |
-| `--max-retries N`                       | `5`                      | Maximum attempts for retryable provider failures.                                                                                      |
-| `--strategy {auto,direct,hierarchical}` | `auto`                   | Execution strategy.                                                                                                                    |
-| `--context-window TOKENS`               | unset                    | Explicit total context window; otherwise use the model table/assumed value.                                                            |
-| `--max-output-tokens TOKENS`            | `4096`                   | Output allowance for each direct, leaf, and merge summary request.                                                                     |
-| `--safety-margin-tokens TOKENS`         | `256`                    | Fixed budget safety floor.                                                                                                             |
-| `--safety-margin-fraction FRACTION`     | `0.02`                   | Fractional safety margin; the larger margin applies.                                                                                   |
-| `--max-direct-tokens TOKENS`            | unset                    | Optional direct-path cap used by `auto`.                                                                                               |
-| `--target-words N`                      | `300`                    | Target size for final editorial writing.                                                                                               |
-| `--chunk-tokens TOKENS`                 | unset                    | Maximum leaf segment tokens; unset uses measured hierarchical capacity.                                                                |
-| `--overlap-tokens TOKENS`               | `0`                      | Context overlap around adjacent segment cores.                                                                                         |
-| `--max-merge-children N`                | unset                    | Optional upper bound on children per merge.                                                                                            |
-| `--verify`                              | off                      | Verify final-draft claims against bounded source evidence.                                                                             |
-| `--max-repair-passes N`                 | `1`                      | Maximum verification repair passes (`0` disables repairs while verification remains enabled).                                          |
-| `--citations`                           | off                      | Append a deterministic, source-ordered `Sources:` list.                                                                                |
-| `--audit PATH`                          | unset                    | Write validated audit JSON (`audit/2`, `audit/3` with direct-run reliability metadata, or `audit/4` for hierarchical merge grounding). |
-| `--cache-dir PATH`                      | unset                    | Opt into the local JSON cache and resumable run manifest. An actual cached run also requires `--run-id` and `--audit`.                 |
-| `--run-id ID`                           | unset                    | Stable identifier required when cache is enabled.                                                                                      |
-| `--resume`                              | off                      | Resume the manifest named by `--run-id`; requires `--cache-dir` and `--run-id`.                                                        |
-| `--max-concurrency N`                   | `1`                      | Maximum in-flight leaf/merge calls; values above `1` require `--cache-dir`; output order remains deterministic.                        |
-| `--preserve-sections`                   | off                      | Summarize Markdown by heading, one section at a time. Without headings, runs as without the flag and prints a notice.                  |
-| `--dry-run`                             | off                      | Report budget/strategy without provider construction or final-output writes.                                                           |
+| Option                                           | Default                  | Purpose                                                                                                                                |
+| ------------------------------------------------ | ------------------------ | -------------------------------------------------------------------------------------------------------------------------------------- |
+| `--input PATH`                                   | `input.txt`              | UTF-8 source text or Markdown file.                                                                                                    |
+| `--output PATH`                                  | `output.txt`             | Final plain-text summary path.                                                                                                         |
+| `--provider {openai,ollama,openrouter,llamacpp}` | `openai`                 | Provider adapter.                                                                                                                      |
+| `--model MODEL`                                  | `gpt-4o-mini`            | Provider model identifier. Required for `openrouter` and `llamacpp`.                                                                   |
+| `--ollama-host URL`                              | `http://localhost:11434` | Ollama service endpoint.                                                                                                               |
+| `--llamacpp-host URL`                            | `http://127.0.0.1:8080`  | llama-server endpoint.                                                                                                                 |
+| `--openrouter-upstream NAME`                     | unset                    | Pin every OpenRouter request to one upstream provider, with fallbacks off.                                                             |
+| `--timeout SECONDS`                              | `180`                    | Per-provider request timeout.                                                                                                          |
+| `--max-retries N`                                | `5`                      | Maximum attempts for retryable provider failures.                                                                                      |
+| `--strategy {auto,direct,hierarchical}`          | `auto`                   | Execution strategy.                                                                                                                    |
+| `--context-window TOKENS`                        | unset                    | Explicit total context window; otherwise use the model table/assumed value.                                                            |
+| `--max-output-tokens TOKENS`                     | `4096`                   | Output allowance for each direct, leaf, and merge summary request.                                                                     |
+| `--safety-margin-tokens TOKENS`                  | `256`                    | Fixed budget safety floor.                                                                                                             |
+| `--safety-margin-fraction FRACTION`              | `0.02`                   | Fractional safety margin; the larger margin applies.                                                                                   |
+| `--max-direct-tokens TOKENS`                     | unset                    | Optional direct-path cap used by `auto`.                                                                                               |
+| `--target-words N`                               | `300`                    | Target size for final editorial writing.                                                                                               |
+| `--chunk-tokens TOKENS`                          | unset                    | Maximum leaf segment tokens; unset uses measured hierarchical capacity.                                                                |
+| `--overlap-tokens TOKENS`                        | `0`                      | Context overlap around adjacent segment cores.                                                                                         |
+| `--max-merge-children N`                         | unset                    | Optional upper bound on children per merge.                                                                                            |
+| `--verify`                                       | off                      | Verify final-draft claims against bounded source evidence.                                                                             |
+| `--max-repair-passes N`                          | `1`                      | Maximum verification repair passes (`0` disables repairs while verification remains enabled).                                          |
+| `--citations`                                    | off                      | Append a deterministic, source-ordered `Sources:` list.                                                                                |
+| `--audit PATH`                                   | unset                    | Write validated audit JSON (`audit/2`, `audit/3` with direct-run reliability metadata, or `audit/4` for hierarchical merge grounding). |
+| `--cache-dir PATH`                               | unset                    | Opt into the local JSON cache and resumable run manifest. An actual cached run also requires `--run-id` and `--audit`.                 |
+| `--run-id ID`                                    | unset                    | Stable identifier required when cache is enabled.                                                                                      |
+| `--resume`                                       | off                      | Resume the manifest named by `--run-id`; requires `--cache-dir` and `--run-id`.                                                        |
+| `--max-concurrency N`                            | `1`                      | Maximum in-flight leaf/merge calls; values above `1` require `--cache-dir`; output order remains deterministic.                        |
+| `--preserve-sections`                            | off                      | Summarize Markdown by heading, one section at a time. Without headings, runs as without the flag and prints a notice.                  |
+| `--dry-run`                                      | off                      | Report budget/strategy without provider construction or final-output writes.                                                           |
 
 `--preserve-sections` takes the outline from the Markdown headings in the source (`#` through `######`) and summarizes each section from its own text. The final summary is those sections' verified prose in source order, each under its Markdown heading (`#` repeated by level, up to six, then the heading as written); text before the first heading comes first with no heading, and a section with nothing to publish shows its heading alone. No root summary is written, so there is no separate editorial pass or its verification. A section's prose more than about 10% above its share of the target is lightly trimmed and verified again; if it cannot be shortened without dropping facts, the longer prose is published. If the source has no headings, the run is identical to one without the flag and stderr says `This document has no headings, so it was summarized without preserving sections.` With `--dry-run`, the report adds a `Sections: N` line giving the section count at the requested `--target-words`.
 
@@ -279,16 +295,18 @@ Private documents, SQLite state, cache, and run artifacts are stored outside the
 export SUMMARIZER_DATA_DIR="$HOME/.local/share/recursive-text-summarizer"
 ```
 
-### Ollama setup for the web UI
+### Model setup for the web UI
 
-The web application uses Ollama only. Install Ollama, start the service, and pull a model before the first run:
+The web application runs on Ollama, llama.cpp, or OpenRouter. Choose the provider in the Run form. Settings stores the default provider and model, the Ollama address, and the llama-server address. Test connection checks a typed address without saving it.
+
+For Ollama, start the service and pull a model before the first run. The application does not pull models automatically.
 
 ```sh
 ollama serve
 ollama pull gemma3:4b
 ```
 
-Choose a model in the Run form. Settings stores the default model and Ollama host; Test connection checks the typed host without saving it. The application does not pull models automatically.
+For llama.cpp, start `llama-server` as shown in [Installation and provider configuration](#installation-and-provider-configuration). Settings lists the model name the server serves and its context per request, and the Run form offers that name. The application does not start or stop llama-server.
 
 ### Supported imports in the web UI
 

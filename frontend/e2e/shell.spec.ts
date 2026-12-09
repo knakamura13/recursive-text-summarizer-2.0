@@ -124,17 +124,19 @@ test('Settings tests an unsaved Ollama address without persisting it and keeps e
 
 	await page.goto('/settings');
 	await mock.waitForStream();
-	const input = page.getByRole('textbox', { name: 'Ollama address' });
+	// The llama.cpp section has the same buttons, so they are found inside the Ollama section.
+	const ollama = page.getByRole('region', { name: 'Ollama', exact: true });
+	const input = ollama.getByRole('textbox', { name: 'Ollama address' });
 	await expect(input).toHaveValue('http://localhost:11434');
 	await input.fill(UNSAVED_HOST);
-	await page.getByRole('button', { name: 'Test connection' }).click();
+	await ollama.getByRole('button', { name: 'Test connection' }).click();
 	await expect(page.getByRole('alert')).toContainText('The unsaved Ollama address cannot be reached.');
 	await expect.poll(() => mock.calls('GET', '/ollama/health').length).toBeGreaterThanOrEqual(2);
-	await expect(page.getByRole('button', { name: 'Save address' })).toBeVisible();
+	await expect(ollama.getByRole('button', { name: 'Save address' })).toBeVisible();
 	await expect.poll(() => mock.calls('PATCH', '/settings').length).toBe(0);
 	await expect.poll(() => mock.settings.ollama_host).toBe('http://localhost:11434');
 
-	await page.getByRole('button', { name: 'Test connection' }).click();
+	await ollama.getByRole('button', { name: 'Test connection' }).click();
 	await expect(page.getByText(`Connected to Ollama ${mock.ollama.version} at ${UNSAVED_HOST}.`)).toBeVisible();
 	await expect.poll(() => testedHosts.at(-1)).toBe(UNSAVED_HOST);
 	await expect.poll(() => mock.calls('PATCH', '/settings').length).toBe(0);
@@ -142,10 +144,10 @@ test('Settings tests an unsaved Ollama address without persisting it and keeps e
 		await page.evaluate(() => window.innerWidth)
 	);
 
-	await page.getByRole('button', { name: 'Save address' }).click();
+	await ollama.getByRole('button', { name: 'Save address' }).click();
 	await expect.poll(() => mock.settings.ollama_host).toBe(UNSAVED_HOST);
 	await expect.poll(() => mock.calls('PATCH', '/settings').length).toBe(1);
-	await expect(page.getByRole('button', { name: 'Save address' })).toHaveCount(0);
+	await expect(ollama.getByRole('button', { name: 'Save address' })).toHaveCount(0);
 });
 
 test('library surfaces failures while refreshing an import that just completed', async ({ page }) => {

@@ -73,6 +73,22 @@ describe('validateRunConfig for OpenRouter', () => {
 		const errors = validateRunConfig(config({ openrouter_upstream: 'deepinfra' }));
 		expect(errors.openrouter_upstream).toMatch(/Only OpenRouter/);
 	});
+
+	it('accepts a served llama-server name and rejects one the audit could not record', () => {
+		const ok = validateRunConfig(config({ provider: 'llamacpp', model: 'qwen4-35b-a3b-ud-q4-k-m' }));
+		const bad = validateRunConfig(config({ provider: 'llamacpp', model: 'two words' }));
+		expect(ok.model).toBeUndefined();
+		expect(bad.model).toMatch(/--alias/);
+	});
+
+	it('asks to choose a llama-server model and refuses an upstream pin on it', () => {
+		const errors = validateRunConfig(
+			config({ provider: 'llamacpp', model: '', openrouter_upstream: 'deepinfra' }),
+			{ requireModel: true }
+		);
+		expect(errors.model).toBe('Choose a model.');
+		expect(errors.openrouter_upstream).toMatch(/Only OpenRouter/);
+	});
 });
 
 describe('runConfigPatch for the provider fields', () => {

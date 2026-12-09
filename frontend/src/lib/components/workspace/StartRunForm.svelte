@@ -6,8 +6,9 @@
 	import { api, errorMessage, isAbortError } from '$lib/api/client';
 	import type { DocumentDetail, Preflight, Run, RunConfig } from '$lib/api/types';
 	import { formatCount, formatEta, stageLabel } from '$lib/format';
-	import { fieldErrorsFrom, validateRunConfig, type RunConfigErrors } from '$lib/runConfig';
+	import { fieldErrorsFrom, PROVIDER_LABEL, validateRunConfig, type RunConfigErrors } from '$lib/runConfig';
 	import { activity } from '$lib/stores/activity.svelte';
+	import { llamacpp } from '$lib/stores/llamacpp.svelte';
 	import { canSummarize, models } from '$lib/stores/models.svelte';
 	import { openrouter } from '$lib/stores/openrouter.svelte';
 	import { settings } from '$lib/stores/settings.svelte';
@@ -52,6 +53,7 @@
 		if (config === null) loadSettings();
 		if (models.list.length === 0) void models.refresh();
 		void openrouter.refresh();
+		void llamacpp.refresh();
 	});
 
 	// Preselect the only sensible choice when the settings name no model.
@@ -61,7 +63,45 @@
 			const first = models.list.find(canSummarize);
 			if (first) config.model = first.name;
 		}
+		if (config && config.provider === 'llamacpp' && !config.model && llamacpp.models.length > 0) {
+			config.model = llamacpp.models[0];
+		}
 	});
+
+	// Once both local servers have answered, a default Ollama with nothing to run
+	// gives way to the model llama-server serves. This decides once per form, so a
+	// later choice of Ollama by the user stays.
+	let providerDecided = false;
+	let switchedFrom = $state<'ollama' | null>(null);
+	$effect(() => {
+		if (providerDecided || !config) return;
+		if (config.provider !== 'ollama') {
+			providerDecided = true;
+			return;
+		}
+		const llamaSettled = llamacpp.health !== null || llamacpp.error !== null;
+		if (!models.settled || models.loading || !llamaSettled || llamacpp.loading) return;
+		providerDecided = true;
+		if (models.list.some(canSummarize) || llamacpp.models.length === 0) return;
+		config.provider = 'llamacpp';
+		config.model = llamacpp.models[0];
+		config.openrouter_upstream = '';
+		switchedFrom = 'ollama';
+	});
+
+	// The note explains the automatic choice only, so any change of provider clears it.
+	$effect(() => {
+		if (switchedFrom && config?.provider !== 'llamacpp') switchedFrom = null;
+	});
+
+	/** Why the llama-server's names are unknown, for the model field and the reasons list. */
+	const llamacppProblem = $derived(
+		llamacpp.error
+			? `Could not ask llama-server: ${llamacpp.error}`
+			: llamacpp.health && !llamacpp.health.connected
+				? llamacpp.health.message
+				: null
+	);
 
 	const localErrors = $derived(config ? validateRunConfig(config, { requireModel: true }) : {});
 	const fieldErrors = $derived<RunConfigErrors>({ ...serverFieldErrors, ...localErrors });
@@ -112,13 +152,24 @@
 		if (config === null) return [...list, { text: 'Loading the default settings…', pending: true }];
 		if (!config.model && config.provider === 'openrouter') {
 			list.push({ text: 'Enter an OpenRouter model name such as vendor/model.' });
+		} else if (!config.model && config.provider === 'llamacpp') {
+			list.push({
+				text:
+					llamacppProblem ??
+					(llamacpp.health === null || llamacpp.loading
+						? 'Asking llama-server which model it serves…'
+						: llamacpp.models.length > 0
+							? 'Choose a model.'
+							: 'llama-server lists no model name this app can record. Start it with --alias <name>.'),
+				pending: llamacppProblem === null && (llamacpp.health === null || llamacpp.loading)
+			});
 		} else if (!config.model) {
 			list.push({
 				text:
 					models.list.length > 0
 						? 'Choose a model.'
 						: models.error
-							? `No model list: ${models.error}`
+							? 'Choose a model once Ollama is reachable.'
 							: models.loading
 								? 'Loading installed models…'
 								: 'No models are installed in Ollama. Install one with “ollama pull <model>”.',
@@ -181,7 +232,12 @@
 	{#if settingsError}
 		<ErrorBanner error={settingsError} title="Could not load the default settings" onretry={loadSettings} />
 	{/if}
-	{#if models.error && config?.provider !== 'openrouter'}
+	{#if switchedFrom}
+		<p class="switched">
+			{PROVIDER_LABEL[switchedFrom]} has no model to run, so this Run uses the model llama-server serves.
+		</p>
+	{/if}
+	{#if models.error && config?.provider === 'ollama'}
 		<ErrorBanner error={models.error} title="Could not list the installed models" onretry={() => models.refresh()} />
 	{/if}
 
@@ -200,6 +256,8 @@
 			errors={fieldErrors}
 			disabled={submitting}
 			openrouterKeySet={openrouter.keySet}
+			llamacppModels={llamacpp.models}
+			{llamacppProblem}
 			idPrefix="start"
 		/>
 	{/if}
@@ -223,9 +281,11 @@
 						<dt>Context window</dt>
 						<dd>
 							{formatCount(preflight.context_window_tokens)} tokens{#if preflight.context_window_source},
-								{preflight.provider === 'openrouter' && preflight.context_window_source === 'model'
+								{preflight.context_window_source === 'model' && preflight.provider === 'openrouter'
 									? 'listed by OpenRouter'
-									: WINDOW_SOURCE[preflight.context_window_source]}{/if}
+									: preflight.context_window_source === 'model' && preflight.provider === 'llamacpp'
+										? 'per request on llama-server'
+										: WINDOW_SOURCE[preflight.context_window_source]}{/if}
 						</dd>
 					</div>
 				{/if}
@@ -302,6 +362,12 @@
 
 	.preflight:empty {
 		display: none;
+	}
+
+	.switched {
+		margin: 0;
+		color: var(--color-text-muted);
+		font-size: 0.9rem;
 	}
 
 	.muted {
