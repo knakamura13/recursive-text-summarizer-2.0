@@ -27,8 +27,9 @@
 	</div>
 	<input
 		type="search"
-		placeholder="Search Documents"
-		aria-label="Search Documents"
+		placeholder="Filter by name"
+		aria-label="Filter Documents by name"
+		title="Show only Documents whose title or file name contains this text"
 		bind:value={documents.search}
 	/>
 
@@ -38,7 +39,7 @@
 		<div class="loading"><Spinner label="Loading Documents" /></div>
 	{:else if documents.list.length === 0}
 		<p class="empty">
-			{documents.search.trim() ? 'No Documents match your search.' : 'No Documents yet.'}
+			{documents.search.trim() ? 'No Documents match the filter.' : 'No Documents yet.'}
 		</p>
 	{:else}
 		<nav aria-label="Documents">

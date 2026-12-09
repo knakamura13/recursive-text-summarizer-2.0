@@ -46,17 +46,24 @@
 	const rows = $derived(flattenTree(children, collapsed));
 	const range = $derived(windowRows(scrollTop, viewportHeight, ROW_HEIGHT, rows.length));
 	const visible = $derived(rows.slice(range.start, range.end));
+	// Segments (leaves) and merges are counted apart: merge levels are planned as the
+	// level below finishes, so one total over both would keep growing.
 	const counts = $derived.by(() => {
-		let completed = 0;
+		const segments = { done: 0, total: 0 };
+		const merges = { done: 0, total: 0 };
 		let failed = 0;
 		let active = 0;
 		for (const node of nodes.values()) {
-			if (node.state === 'completed') completed += 1;
+			const group = node.kind === 'leaf' ? segments : merges;
+			group.total += 1;
+			if (node.state === 'completed') group.done += 1;
 			else if (node.state === 'failed') failed += 1;
 			else if (node.state === 'active') active += 1;
 		}
-		return { completed, failed, active, total: nodes.size };
+		return { segments, merges, failed, active };
 	});
+	const parents = $derived(parentIds(children));
+	const allCollapsed = $derived(parents.every((id) => collapsed.has(id)));
 	const activeDescendant = $derived(
 		focusId !== null && rows.some((row) => row.id === focusId) ? rowDomId(focusId) : undefined
 	);
@@ -115,7 +122,7 @@
 	}
 
 	function collapseAll() {
-		for (const id of parentIds(children)) collapsed.add(id);
+		for (const id of parents) collapsed.add(id);
 		scroller?.scrollTo({ top: 0 });
 	}
 </script>
@@ -123,13 +130,26 @@
 <div class="tree">
 	<div class="toolbar">
 		<p class="counts" aria-live="polite">
-			{formatCount(counts.completed)} of {formatCount(counts.total)} nodes done{#if counts.active > 0}{` · ${formatCount(counts.active)} working`}{/if}{#if counts.failed > 0}{' · '}<span class="failed-count">{formatCount(counts.failed)} failed</span>{/if}
+			{formatCount(counts.segments.done)} of {formatCount(counts.segments.total)}
+			{counts.segments.total === 1 ? 'segment' : 'segments'} done{#if counts.merges.total > 0}{`, ${formatCount(counts.merges.done)} of ${formatCount(counts.merges.total)} ${counts.merges.total === 1 ? 'merge' : 'merges'} done`}{/if}{#if counts.active > 0}{`, ${formatCount(counts.active)} working`}{/if}{#if counts.failed > 0}{', '}<span class="failed-count">{formatCount(counts.failed)} failed</span>{/if}
 		</p>
 		<div class="toolbar-actions">
-			<button type="button" class="link" onclick={() => collapsed.clear()} disabled={collapsed.size === 0}>
+			<button
+				type="button"
+				class="link"
+				title="Show every node"
+				onclick={() => collapsed.clear()}
+				disabled={collapsed.size === 0}
+			>
 				Expand all
 			</button>
-			<button type="button" class="link" onclick={collapseAll}>Collapse all</button>
+			<button
+				type="button"
+				class="link"
+				title="Show only the top of the tree"
+				onclick={collapseAll}
+				disabled={parents.length === 0 || allCollapsed}>Collapse all</button
+			>
 		</div>
 	</div>
 	<div

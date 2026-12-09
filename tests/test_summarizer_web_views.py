@@ -351,3 +351,56 @@ def test_legacy_runs_degrade_to_parent_links_and_audit_segments(
         _segment_bounds(document)[1][1],
     )
     assert [segment["segment_id"] for segment in leaf["covered_segments"]] == ["S000002"]
+
+
+def test_node_detail_lists_a_repeated_quotation_once(client: TestClient, document: SeededDocument) -> None:
+    seed_run(document)
+    seed_segments("run-1", _segment_bounds(document), document.page_map)
+    repeated = {"segment_id": "S000001", "quote": "Engineers inspected it in 1998."}
+    seed_node(
+        "run-1",
+        "L0N0001",
+        level=0,
+        order=0,
+        label="Segment 1 · p. 1",
+        kind="leaf",
+        state="completed",
+        covered=("S000001",),
+        child_ids=(),
+        updated_event_id=seed_event("run-1"),
+        summary={
+            "summary": "The deck was inspected in 1998.",
+            "content_units": [
+                {
+                    "text": "The deck was inspected in 1998.",
+                    "kind": "fact",
+                    "evidence": [repeated, {**repeated, "quote": " Engineers inspected it in 1998. "}],
+                    "qualification": None,
+                    "uncertain": False,
+                }
+            ],
+            "entities": [],
+            "qualifications": [],
+            "contradictions": [],
+            # A model can return the same quotation several times.
+            "quotations": [repeated] * 5 + [{"segment_id": "S000001", "quote": "spans 200 feet"}],
+            "provenance": ["S000001"],
+            "level": 0,
+        },
+    )
+
+    node = client.get("/api/v1/runs/run-1/nodes/L0N0001").json()
+
+    assert [item["quote"] for item in node["quotations"]] == [
+        "Engineers inspected it in 1998.",
+        "spans 200 feet",
+    ]
+    assert len(node["content_units"][0]["evidence"]) == 1
+
+
+def test_summary_notices_read_as_plain_sentences() -> None:
+    from summarizer_web.services.run_views_service import _NOTICE_TEXT
+
+    messages = {code: message for code, (_severity, message) in _NOTICE_TEXT.items()}
+    assert [code for code, message in messages.items() if ";" in message] == []
+    assert "unstated" not in messages["evidence_overlap_below_floor"]

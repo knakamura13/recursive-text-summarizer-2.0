@@ -11,8 +11,8 @@
 	/** Server limit for pasted text (UTF-8 bytes). */
 	const MAX_PASTE_BYTES = 20 * 1024 * 1024;
 
-	// Imports pasted text as a Document and opens it. The draft survives closing
-	// the dialog until an import succeeds.
+	// Imports pasted text as a Document and opens it. Dismissing the dialog
+	// (Escape, the close button, Cancel) clears the draft and its error.
 	let { open = $bindable(false) }: { open?: boolean } = $props();
 
 	const id = $props.id();
@@ -21,6 +21,18 @@
 	let busy = $state(false);
 	let submitted = $state(false);
 	let error = $state<unknown>(null);
+
+	function reset() {
+		title = '';
+		text = '';
+		submitted = false;
+		error = null;
+	}
+
+	function cancel() {
+		reset();
+		open = false;
+	}
 
 	const textError = $derived(
 		submitted && text.trim() === '' ? 'Paste or type the text to import.' : null
@@ -32,7 +44,7 @@
 		error = null;
 		if (text.trim() === '') return;
 		if (new TextEncoder().encode(text).length > MAX_PASTE_BYTES) {
-			error = new Error('The text is larger than 20 MiB. Import it as a file instead.');
+			error = new Error('The text is larger than 20 MB. Import it as a file instead.');
 			return;
 		}
 		busy = true;
@@ -44,9 +56,7 @@
 					? `Already in your library as “${created.document.title}”. Opened it.`
 					: `Imported “${created.document.title}”.`
 			);
-			title = '';
-			text = '';
-			submitted = false;
+			reset();
 			open = false;
 			await goto(`/documents/${encodeURIComponent(created.document.document_id)}`);
 		} catch (failure) {
@@ -57,7 +67,7 @@
 	}
 </script>
 
-<Dialog bind:open title="Paste text" size="lg" dismissible={!busy}>
+<Dialog bind:open title="Paste text" size="lg" dismissible={!busy} onclose={reset}>
 	<form id="{id}-form" class="form" novalidate onsubmit={submit}>
 		<div class="field">
 			<label for="{id}-title">Title <span class="optional">(optional)</span></label>
@@ -93,9 +103,7 @@
 	</form>
 
 	{#snippet footer()}
-		<button type="button" class="button" disabled={busy} onclick={() => (open = false)}>
-			Close
-		</button>
+		<button type="button" class="button" disabled={busy} onclick={cancel}>Cancel</button>
 		<button type="submit" form="{id}-form" class="button primary" disabled={busy}>
 			{#if busy}<Spinner size="sm" label="" />{/if}
 			Import text

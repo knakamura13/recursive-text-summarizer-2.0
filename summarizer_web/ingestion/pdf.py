@@ -653,6 +653,24 @@ def extract_pdf(path: Path, progress: ProgressCallback, tesseract: Tesseract | N
                 ),
             )
         )
+    # Import progress shows OCR running on every sparse page, so the report says
+    # which of them kept their text layer because OCR found no more text.
+    kept_layer = sorted(
+        number
+        for number, outcome in outcomes.items()
+        if outcome.error is None and number not in ocr_pages
+    )
+    if kept_layer:
+        notices.append(
+            Notice(
+                code="ocr_text_layer_kept",
+                message=(
+                    f"OCR also read {'page' if len(kept_layer) == 1 else 'pages'} "
+                    f"{format_page_ranges(kept_layer)} but found no more text than the "
+                    "text layer, so the text layer was kept."
+                ),
+            )
+        )
     if tesseract is not None:
         notices.extend(ocr_problem_notices(outcomes, tesseract.timeout_seconds))
     blank = [page.number for page in pages if not has_text(page.text)]

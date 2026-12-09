@@ -16,8 +16,8 @@
 		loading: boolean;
 		error: unknown;
 		onretry: () => void;
-		/** Highlight a cited passage in the Source. */
-		onshow: (range: TextRange, label: string) => void;
+		/** Highlight cited passages in the Source (one, or all of a sentence's passages). */
+		onshow: (range: TextRange | readonly TextRange[], label: string) => void;
 		/** Also highlight a sentence's first evidence when it is selected (Source visible beside). */
 		showOnSelect: boolean;
 	}
@@ -34,6 +34,25 @@
 
 	let selected = $state<number | null>(null);
 	let exportOpen = $state(false);
+
+	type Note = { key: string; message: string; severity: 'info' | 'warning' | 'error' };
+	const SEVERITY_RANK = { error: 0, warning: 1, info: 2 } as const;
+	// Notes about the summary, most severe first. Only the first stays in view above the
+	// text, so the summary itself starts near the top of a phone screen; the rest fold away.
+	const notes = $derived.by((): Note[] => {
+		const all: Note[] = (summary?.notices ?? []).map((notice) => ({
+			key: notice.code + notice.message,
+			message: notice.message,
+			severity: notice.severity
+		}));
+		if (passedAsWritten) all.push({ key: 'passed', message: 'The written summary passed verification.', severity: 'info' });
+		return all
+			.map((note, order) => ({ note, order }))
+			.sort((a, b) => SEVERITY_RANK[a.note.severity] - SEVERITY_RANK[b.note.severity] || a.order - b.order)
+			.map(({ note }) => note);
+	});
+	const leadNote = $derived(notes[0] ?? null);
+	const moreNotes = $derived(notes.slice(1));
 
 	type Block =
 		| { kind: 'heading'; heading: SummaryHeading; tag: string }
@@ -69,12 +88,28 @@
 	const selectedSentence = $derived(summary?.sentences.find((sentence) => sentence.index === selected) ?? null);
 	const plainText = $derived(summary?.text ?? summary?.sentences.map((sentence) => sentence.text).join(' ') ?? '');
 
+	/** The source ranges of a sentence's evidence that could be located. */
+	function passages(sentence: SummarySentence): TextRange[] {
+		return sentence.evidence.flatMap((ref) =>
+			ref.start !== null && ref.end !== null ? [{ start: ref.start, end: ref.end }] : []
+		);
+	}
+
+	/** Highlight every located passage of the sentence; one passage keeps its own label. */
+	function showPassages(sentence: SummarySentence) {
+		const ranges = passages(sentence);
+		const first = sentence.evidence.find((ref) => ref.start !== null && ref.end !== null);
+		if (!first || ranges.length === 0) return;
+		if (ranges.length === 1) {
+			onshow(ranges[0], `Evidence: ${evidenceLabel(first.segment_id, first.page_start, first.page_end)}`);
+		} else {
+			onshow(ranges, `Evidence: ${ranges.length} passages`);
+		}
+	}
+
 	function select(sentence: SummarySentence) {
 		selected = selected === sentence.index ? null : sentence.index;
-		const first = sentence.evidence.find((ref) => ref.start !== null && ref.end !== null);
-		if (selected !== null && showOnSelect && first && first.start !== null && first.end !== null) {
-			onshow({ start: first.start, end: first.end }, `Evidence · ${evidenceLabel(first.segment_id, first.page_start, first.page_end)}`);
-		}
+		if (selected !== null && showOnSelect) showPassages(sentence);
 	}
 
 	function onSentenceKey(event: KeyboardEvent, sentence: SummarySentence) {
@@ -88,7 +123,7 @@
 			await navigator.clipboard.writeText(plainText);
 			toasts.success('Summary copied.');
 		} catch {
-			toasts.error('Copying is not available here; select the text and copy it instead.');
+			toasts.error('Copying is not available here. Select the text and copy it instead.');
 		}
 	}
 </script>
@@ -119,15 +154,20 @@
 			</div>
 		</div>
 
-		{#if passedAsWritten || summary.notices.length > 0}
-			<ul class="notices">
-				{#if passedAsWritten}
-					<li class="notice severity-info">The written summary passed verification.</li>
+		{#if leadNote}
+			<div class="notes">
+				<p class="notice severity-{leadNote.severity}">{leadNote.message}</p>
+				{#if moreNotes.length > 0}
+					<details class="more-notes">
+						<summary>{moreNotes.length === 1 ? '1 more note' : `${moreNotes.length} more notes`}</summary>
+						<ul class="notices">
+							{#each moreNotes as note (note.key)}
+								<li class="notice severity-{note.severity}">{note.message}</li>
+							{/each}
+						</ul>
+					</details>
 				{/if}
-				{#each summary.notices as notice (notice.code + notice.message)}
-					<li class="notice severity-{notice.severity}">{notice.message}</li>
-				{/each}
-			</ul>
+			</div>
 		{/if}
 
 		{#if summary.verification_state === 'completed'}
@@ -159,6 +199,15 @@
 					{#if selectedSentence && block.sentences.includes(selectedSentence)}
 						<div class="evidence-panel" aria-live="polite">
 							<p class="verdict">{VERDICT[selectedSentence.verdict]}</p>
+							{#if passages(selectedSentence).length > 1}
+								{@const current = selectedSentence}
+								<button
+									type="button"
+									class="button small show-all"
+									title="Highlight every source passage of this sentence"
+									onclick={() => showPassages(current)}>Show all {passages(current).length} passages</button
+								>
+							{/if}
 							{#if selectedSentence.evidence.length > 0}
 								<EvidenceList evidence={selectedSentence.evidence} {onshow} />
 							{:else}
@@ -246,6 +295,40 @@
 		gap: var(--space-1);
 	}
 
+	.notes {
+		display: flex;
+		flex-direction: column;
+		gap: var(--space-1);
+	}
+
+	.notes > .notice {
+		margin: 0;
+	}
+
+	.more-notes summary {
+		display: inline-flex;
+		align-items: center;
+		min-height: 2.25rem;
+		padding: 0 var(--space-2);
+		border-radius: var(--radius-sm);
+		cursor: pointer;
+		font-size: 0.8125rem;
+		color: var(--color-text-muted);
+		transition: background-color 120ms ease;
+	}
+
+	.more-notes summary:hover {
+		background: var(--color-surface);
+	}
+
+	.more-notes summary:active {
+		background: var(--color-border);
+	}
+
+	.more-notes .notices {
+		margin-top: var(--space-2);
+	}
+
 	.notices {
 		margin: 0;
 		padding: 0;
@@ -253,6 +336,10 @@
 		display: flex;
 		flex-direction: column;
 		gap: var(--space-2);
+	}
+
+	.show-all {
+		align-self: flex-start;
 	}
 
 	.notice {

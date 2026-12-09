@@ -19,7 +19,7 @@
 			<li>
 				{#if ref.start !== null && ref.end !== null}
 					{@const range = { start: ref.start, end: ref.end }}
-					<button type="button" class="evidence-item" onclick={() => onshow(range, `Evidence · ${where}`)}>
+					<button type="button" class="evidence-item" onclick={() => onshow(range, `Evidence: ${where}`)}>
 						{#if ref.quote}<q>{ref.quote}</q>{:else}<span>Cited passage</span>{/if}
 						<span class="where">
 							{where}{#if ref.quote && !ref.quote_found} · quote not found word for word; showing its segment{/if}
