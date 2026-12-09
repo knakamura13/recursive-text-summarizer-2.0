@@ -1,0 +1,13 @@
+{
+  "reviewer": "claude-opus-5-5 (main session), 2026-12-06",
+  "documents": {
+    "gao-20-248": {},
+    "gao-20-378": {
+      "KP24": {"statement": "Officials from selected hospices said limiting disposal to physicians when a patient's plan of care is modified would be a challenge."}
+    },
+    "gao-20-470": {
+      "KP02": {"drop": true},
+      "KP30": {"drop": true}
+    }
+  }
+}

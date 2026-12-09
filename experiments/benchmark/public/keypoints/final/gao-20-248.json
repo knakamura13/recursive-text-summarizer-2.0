@@ -1,0 +1,386 @@
+{
+  "schema": "benchmark-keypoints/1",
+  "document_id": "gao-20-248",
+  "drafted_by": "claude-fable-5-2",
+  "key_points": [
+    {
+      "id": "gao-20-248-KP01",
+      "statement": "About 700 women die each year in the United States from complications related to pregnancy and childbirth.",
+      "category": "finding",
+      "tier": "must",
+      "source_quotes": [
+        "approximately 700 women die of complications related to pregnancy and childbirth"
+      ]
+    },
+    {
+      "id": "gao-20-248-KP02",
+      "statement": "The maternal mortality ratio in the United States increased by about 3 percent from 2000 through 2015, a period in which the global ratio decreased by about 3 percent.",
+      "category": "finding",
+      "tier": "should",
+      "source_quotes": [
+        "While the maternal mortality ratio decreased globally by about 3 percent from 2000 through 2015, the ratio in the United States has increased by about 3 percent for this time period."
+      ]
+    },
+    {
+      "id": "gao-20-248-KP03",
+      "statement": "Within HHS, the Centers for Disease Control and Prevention (CDC) is the federal agency responsible for surveillance of all deaths in the United States, including pregnancy-related deaths.",
+      "category": "definition",
+      "tier": "should",
+      "source_quotes": [
+        "the Centers for Disease Control and Prevention (CDC) is the federal agency responsible for surveillance",
+        "of all deaths in the United States, including pregnancy related-deaths"
+      ]
+    },
+    {
+      "id": "gao-20-248-KP04",
+      "statement": "From 2007 through 2016, non-Hispanic black women were more than three times as likely to die from pregnancy-related causes as non-Hispanic white women.",
+      "category": "finding",
+      "tier": "must",
+      "source_quotes": [
+        "CDC data show that racial/ethnic and age disparities exist in the rates of pregnancy-related deaths",
+        "from 2007 through 2016, non-Hispanic black women were more than three times as likely to die than non-Hispanic white women"
+      ]
+    },
+    {
+      "id": "gao-20-248-KP05",
+      "statement": "From 2007 through 2016, non-Hispanic American Indian/Alaska Native women were more than two times as likely to die from pregnancy-related causes as non-Hispanic white women.",
+      "category": "finding",
+      "tier": "must",
+      "source_quotes": [
+        "CDC data show that racial/ethnic and age disparities exist in the rates of pregnancy-related deaths",
+        "non-Hispanic American Indian/Alaska Native women were more than two times as likely to die than non-Hispanic white women"
+      ]
+    },
+    {
+      "id": "gao-20-248-KP06",
+      "statement": "Rates of pregnancy-related deaths are higher for women 35 years old and older than for women under 35.",
+      "category": "finding",
+      "tier": "should",
+      "source_quotes": [
+        "rates of pregnancy-related deaths for women 35 years old and older are higher than the rates for women under 35 years old"
+      ]
+    },
+    {
+      "id": "gao-20-248-KP07",
+      "statement": "The GAO report describes HHS's surveillance of maternal mortality, trends in pregnancy-related deaths in the United States, and HHS funding efforts focused on reducing pregnancy-related deaths.",
+      "category": "explanation",
+      "tier": "must",
+      "source_quotes": [
+        "This report describes 1. HHS’s surveillance efforts related to maternal mortality; 2. trends in pregnancy-related deaths in the United States, including trends in the causes and timing of these deaths; and 3. HHS funding efforts focused on reducing pregnancy-related deaths."
+      ]
+    },
+    {
+      "id": "gao-20-248-KP08",
+      "statement": "Maternal Mortality Review Committees (MMRCs) are multidisciplinary committees that review clinical and non-clinical information about pregnancy-related deaths to develop recommended strategies for preventing future deaths.",
+      "category": "definition",
+      "tier": "should",
+      "source_quotes": [
+        "Maternal Mortality Review Committee (MMRC), which are multidisciplinary committees whose goals are to systematically and comprehensively review clinical and non-clinical information about pregnancy-related deaths to develop recommended strategies for preventing future deaths"
+      ]
+    },
+    {
+      "id": "gao-20-248-KP09",
+      "statement": "In 2003, CDC revised the standard death certificate to add a checkbox indicating whether a woman was pregnant at the time of death or within 1 year before it.",
+      "category": "procedure",
+      "tier": "should",
+      "source_quotes": [
+        "In 2003, CDC revised the standard death certificate to include a checkbox to indicate whether a woman was pregnant at the time of her death or up to 1 year after delivery or end of pregnancy."
+      ]
+    },
+    {
+      "id": "gao-20-248-KP10",
+      "statement": "CDC collects maternal mortality data using two national surveillance systems, the National Vital Statistics System (NVSS) and the Pregnancy Mortality Surveillance System (PMSS).",
+      "category": "finding",
+      "tier": "must",
+      "source_quotes": [
+        "CDC collects maternal mortality data using two national surveillance systems, NVSS and PMSS.",
+        "the National Vital Statistics System (NVSS), the Pregnancy Mortality Surveillance System (PMSS)"
+      ]
+    },
+    {
+      "id": "gao-20-248-KP11",
+      "statement": "CDC developed a data application, the Maternal Mortality Review Information Application (MMRIA), that state or local MMRCs can use to centrally collect information about each death.",
+      "category": "finding",
+      "tier": "must",
+      "source_quotes": [
+        "CDC has developed a data application that state or local MMRCs can use to centrally collect information abstracted from various sources about each death",
+        "the Maternal Mortality Review Information Application (MMRIA)"
+      ]
+    },
+    {
+      "id": "gao-20-248-KP12",
+      "statement": "As of September 2019, CDC had not published NVSS maternal mortality statistics in its annual mortality reports since the report on 2007 deaths, citing staggered state adoption of the revised death certificate and reliability concerns about the pregnancy checkbox.",
+      "category": "caveat",
+      "tier": "must",
+      "source_quotes": [
+        "due to staggered implementation of the 2003 revised death certificate by the states and reliability concerns about the use of the pregnancy checkbox, CDC officials said that as of September 2019, they have not published NVSS statistics on maternal mortality in the agency’s annual mortality reports since the report on deaths that occurred in 2007"
+      ]
+    },
+    {
+      "id": "gao-20-248-KP13",
+      "statement": "CDC noted evidence of an increase in false reporting of maternal deaths caused by incorrect completion of the pregnancy checkbox on death certificates.",
+      "category": "caveat",
+      "tier": "should",
+      "source_quotes": [
+        "CDC noted evidence of an increase in false reporting of maternal deaths as a result of incorrect completion of the pregnancy checkbox on death certificates"
+      ]
+    },
+    {
+      "id": "gao-20-248-KP14",
+      "statement": "CDC has recently taken steps to improve NVSS data on maternal mortality, such as developing training in 2018 for the individuals who complete the cause-of-death portion of a death certificate.",
+      "category": "finding",
+      "tier": "should",
+      "source_quotes": [
+        "the agency has recently taken steps to improve NVSS data on maternal mortality",
+        "in 2018, CDC developed training for individuals who complete the cause of death portion of a death certificate"
+      ]
+    },
+    {
+      "id": "gao-20-248-KP15",
+      "statement": "A CDC quality assurance pilot with four states found that a greater proportion of deaths with an incorrectly marked pregnancy checkbox were for women aged 45 and older.",
+      "category": "finding",
+      "tier": "should",
+      "source_quotes": [
+        "quality assurance pilot from January 2016 through March 2017 with four states",
+        "a greater proportion of deaths where the pregnancy checkbox on the death certificate was marked incorrectly were for women aged 45 and older"
+      ]
+    },
+    {
+      "id": "gao-20-248-KP16",
+      "statement": "On January 30, 2020, CDC published maternal mortality statistics in a National Vital Statistics Report.",
+      "category": "finding",
+      "tier": "should",
+      "source_quotes": [
+        "On January 30, 2020, CDC published maternal mortality statistics in a National Vital Statistics Report."
+      ]
+    },
+    {
+      "id": "gao-20-248-KP17",
+      "statement": "Unlike NVSS, the Pregnancy Mortality Surveillance System, which CDC initiated in 1986, is exclusively focused on pregnancy-related deaths.",
+      "category": "distinction",
+      "tier": "should",
+      "source_quotes": [
+        "In 1986, CDC initiated a second national surveillance system for maternal mortality, PMSS. Unlike NVSS, PMSS is exclusively focused on pregnancy-related deaths."
+      ]
+    },
+    {
+      "id": "gao-20-248-KP18",
+      "statement": "PMSS covers deaths up to 1 year after the end of pregnancy, which goes beyond the international standard of up to 42 days after the end of a pregnancy.",
+      "category": "distinction",
+      "tier": "should",
+      "source_quotes": [
+        "expanding the scope of deaths under surveillance to those up to 1 year after the end of pregnancy, which is beyond the international standard of up to 42 days after the end of a pregnancy"
+      ]
+    },
+    {
+      "id": "gao-20-248-KP19",
+      "statement": "CDC officials said PMSS data are considered the most reliable source of national data on pregnancy-related deaths.",
+      "category": "finding",
+      "tier": "should",
+      "source_quotes": [
+        "CDC officials said that PMSS data are considered the most reliable source of national data on pregnancy-related deaths"
+      ]
+    },
+    {
+      "id": "gao-20-248-KP20",
+      "statement": "Only national-level data from PMSS are made publicly available.",
+      "category": "caveat",
+      "tier": "should",
+      "source_quotes": [
+        "only national level data are made publicly available from PMSS"
+      ]
+    },
+    {
+      "id": "gao-20-248-KP21",
+      "statement": "Because of the time involved in collecting documentation from states, the most recent PMSS data available as of September 2019 were for deaths in 2016.",
+      "category": "caveat",
+      "tier": "should",
+      "source_quotes": [
+        "because of the time involved in collecting documentation from states, the most recent data available from PMSS as of September 2019 were for deaths in 2016"
+      ]
+    },
+    {
+      "id": "gao-20-248-KP22",
+      "statement": "To improve the timeliness of PMSS data, CDC entered into a contract, effective August 2019, for a pilot project to gain direct access to state vital records through the State and Territorial Exchange of Vital Events system.",
+      "category": "procedure",
+      "tier": "should",
+      "source_quotes": [
+        "To improve the timeliness of PMSS data, CDC is taking steps to gain access directly to the records that states have been submitting to the agency.",
+        "CDC entered into a contract, effective August 2019, for a pilot project",
+        "to become an approved user of the State and Territorial Exchange of Vital Events system"
+      ]
+    },
+    {
+      "id": "gao-20-248-KP23",
+      "statement": "In a May 2019 CDC study using information from 13 states, state MMRCs identified an average of three to four contributing factors per pregnancy-related death.",
+      "category": "finding",
+      "tier": "should",
+      "source_quotes": [
+        "in May 2019, CDC published a study using information from 13 states",
+        "state MMRCs identified an average of three to four contributing factors per pregnancy-related death"
+      ]
+    },
+    {
+      "id": "gao-20-248-KP24",
+      "statement": "The most current aggregated data that CDC publishes from MMRIA can be for deaths that occurred 2 or more years before the date of the report.",
+      "category": "caveat",
+      "tier": "should",
+      "source_quotes": [
+        "the most current aggregated data that CDC publishes from the MMRIA can be for deaths that occurred 2 or more years prior to the date of the report"
+      ]
+    },
+    {
+      "id": "gao-20-248-KP25",
+      "statement": "GAO's analysis of CDC's PMSS data shows that over 6,700 women died of pregnancy-related causes from 2007 through 2016.",
+      "category": "finding",
+      "tier": "must",
+      "source_quotes": [
+        "from 2007 through 2016, over 6,700 women died of causes related to or aggravated by their pregnancy"
+      ]
+    },
+    {
+      "id": "gao-20-248-KP26",
+      "statement": "The pregnancy-related mortality ratio in the United States increased overall from 2007 through 2016.",
+      "category": "finding",
+      "tier": "must",
+      "source_quotes": [
+        "there was an overall increase in the pregnancy-related mortality ratio during this time frame"
+      ]
+    },
+    {
+      "id": "gao-20-248-KP27",
+      "statement": "The annual pregnancy-related mortality ratio in the United States fluctuated from 2007 through 2016.",
+      "category": "caveat",
+      "tier": "should",
+      "source_quotes": [
+        "the annual mortality ratio in the United States fluctuated"
+      ]
+    },
+    {
+      "id": "gao-20-248-KP28",
+      "statement": "From 2007 through 2016, what CDC classifies as other cardiovascular conditions was the most common cause of pregnancy-related deaths, followed by infection, hemorrhage, and cardiomyopathy.",
+      "category": "finding",
+      "tier": "must",
+      "source_quotes": [
+        "was the most common cause of pregnancy- related deaths, followed by infection, hemorrhage, and cardiomyopathy",
+        "Cardiovascular Conditions, Infection, and Hemorrhage Were the Leading Causes of Pregnancy-Related Deaths"
+      ]
+    },
+    {
+      "id": "gao-20-248-KP29",
+      "statement": "The leading causes of pregnancy-related deaths differed by racial/ethnic group.",
+      "category": "finding",
+      "tier": "should",
+      "source_quotes": [
+        "CDC data shows that the leading causes of pregnancy-related deaths differed by racial/ethnic groups."
+      ]
+    },
+    {
+      "id": "gao-20-248-KP30",
+      "statement": "Infection was the leading cause of pregnancy-related death for women under 25, whereas other cardiovascular conditions was the leading cause for all other women.",
+      "category": "distinction",
+      "tier": "should",
+      "source_quotes": [
+        "the leading cause for women under 25 was infection, while for all other women the leading cause was other cardiovascular conditions"
+      ]
+    },
+    {
+      "id": "gao-20-248-KP31",
+      "statement": "From 2011 through 2016, most pregnancy-related deaths occurred between the day of delivery or end of pregnancy and 42 days afterward.",
+      "category": "finding",
+      "tier": "must",
+      "source_quotes": [
+        "from 2011 through 2016, most pregnancy-related deaths occurred between 0 and 42 days postpartum",
+        "they occurred either on the day of delivery or end of pregnancy up to 42 days after pregnancy"
+      ]
+    },
+    {
+      "id": "gao-20-248-KP32",
+      "statement": "Leading causes of pregnancy-related death varied by timing: hemorrhage and amniotic fluid embolism led on the day of delivery or end of pregnancy, whereas cardiomyopathy led between 43 and 365 days postpartum.",
+      "category": "finding",
+      "tier": "should",
+      "source_quotes": [
+        "the leading causes of pregnancy-related death varied depending on when the death occurred",
+        "hemorrhage and amniotic fluid embolism were leading causes of pregnancy-related deaths on the day of delivery or the end of pregnancy",
+        "between 43 and 365 days postpartum"
+      ]
+    },
+    {
+      "id": "gao-20-248-KP33",
+      "statement": "As of September 2019, HHS was funding 13 ongoing efforts with a stated outcome, goal, or focus on reducing pregnancy-related deaths.",
+      "category": "finding",
+      "tier": "must",
+      "source_quotes": [
+        "HHS Funds Multiple Ongoing Efforts Focused on Reducing Pregnancy-Related Deaths",
+        "As of September 2019, the Department of Health and Human Services was providing funding for 13 efforts with a stated outcome, goal, or focus on reducing pregnancy-related deaths."
+      ]
+    },
+    {
+      "id": "gao-20-248-KP34",
+      "statement": "The Alliance for Innovation on Maternal Health (AIM) initiative, funded by the Health Resources and Services Administration (HRSA), is a national partnership that assists state-based teams in implementing evidence-based maternal safety bundles.",
+      "category": "definition",
+      "tier": "should",
+      "source_quotes": [
+        "The AIM initiative, funded by the Health Resources and Services Administration, engages provider organizations, state-based public health systems, consumer groups and others in a national partnership to assist state- based teams in implementing evidence-based maternal safety bundles."
+      ]
+    },
+    {
+      "id": "gao-20-248-KP35",
+      "statement": "In August 2019, CDC awarded 5-year cooperative agreements to 24 recipients covering 25 states to fund state agencies and organizations that coordinate and manage MMRCs.",
+      "category": "finding",
+      "tier": "must",
+      "source_quotes": [
+        "CDC is providing funding to state agencies and organizations that coordinate and manage MMRCs",
+        "in August 2019, CDC awarded these 5-year cooperative agreements to 24 recipients covering 25 states"
+      ]
+    },
+    {
+      "id": "gao-20-248-KP36",
+      "statement": "The CDC effort Supporting Maternal Mortality Review Committees is the only one of the 13 HHS funding efforts focused exclusively on reducing deaths of women during pregnancy or up to 1 year afterward.",
+      "category": "finding",
+      "tier": "should",
+      "source_quotes": [
+        "Supporting Maternal Mortality Review Committees",
+        "is funded by CDC and has an exclusive focus on reducing deaths of the women during pregnancy or up to 1 year of pregnancy, while the other 12 have additional focus areas, such as improving infant health"
+      ]
+    },
+    {
+      "id": "gao-20-248-KP37",
+      "statement": "HRSA provides funding through the Maternal and Child Health Services Block Grant Program to 59 states and jurisdictions to improve maternal and child health.",
+      "category": "finding",
+      "tier": "should",
+      "source_quotes": [
+        "Maternal and Child Health (MCH) Services Block Grant Program.",
+        "HRSA provides funding through this program to 59 states and jurisdictions to improve maternal and child health."
+      ]
+    },
+    {
+      "id": "gao-20-248-KP38",
+      "statement": "Officials from three of the five states GAO selected said the AIM initiative had an immediate or the largest effect on addressing maternal mortality in their state.",
+      "category": "finding",
+      "tier": "should",
+      "source_quotes": [
+        "Officials we interviewed from three of the five selected states said that the AIM initiative had an immediate or the largest effect on addressing maternal mortality in their state."
+      ]
+    },
+    {
+      "id": "gao-20-248-KP39",
+      "statement": "All five selected states mentioned beginning or continuing to address racial/ethnic or other health disparities with block grant funding, through their MMRCs, or through other efforts.",
+      "category": "finding",
+      "tier": "should",
+      "source_quotes": [
+        "All five states also mentioned beginning or continuing to address racial/ethnic or other health disparities with block grant funding, through their MMRCs, or other efforts."
+      ]
+    },
+    {
+      "id": "gao-20-248-KP40",
+      "statement": "HHS provided technical comments on a draft of the GAO report, which GAO incorporated as appropriate.",
+      "category": "finding",
+      "tier": "should",
+      "source_quotes": [
+        "We provided a draft of this report to HHS. HHS provided technical comments, which we incorporated as appropriate."
+      ]
+    }
+  ],
+  "reviewed_by": "claude-opus-5-5 (main session), 2026-12-06"
+}

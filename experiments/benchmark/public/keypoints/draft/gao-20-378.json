@@ -1,0 +1,238 @@
+{
+  "schema": "benchmark-keypoints/1",
+  "document_id": "gao-20-378",
+  "drafted_by": "claude-fable-5-2",
+  "key_points": [
+    {
+      "id": "gao-20-378-KP01",
+      "statement": "Unused drugs left in the home when a hospice patient dies create a potential for diversion.",
+      "category": "explanation",
+      "tier": "must",
+      "source_quotes": [
+        "When hospice patients die, any unused drugs left in the home create a potential for diversion."
+      ]
+    },
+    {
+      "id": "gao-20-378-KP02",
+      "statement": "The SUPPORT Act, enacted in October 2018, allows licensed medical and nursing employees of qualified hospices to handle patients' controlled substances for onsite disposal.",
+      "category": "explanation",
+      "tier": "must",
+      "source_quotes": [
+        "enacted in October 2018, amended prior law to allow licensed medical and nursing employees of qualified hospices to handle patients’ controlled substances for the purpose of disposal as long as the disposal occurs onsite in accordance with all applicable laws."
+      ]
+    },
+    {
+      "id": "gao-20-378-KP03",
+      "statement": "This GAO report, required by a SUPPORT Act provision, describes selected hospices' experiences disposing of and preventing the diversion of controlled substances in home settings.",
+      "category": "explanation",
+      "tier": "must",
+      "source_quotes": [
+        "The SUPPORT Act included a provision for GAO to review the disposal of unused controlled substances in home hospice, including federal oversight and the experiences of home hospices.",
+        "In this report, we describe selected hospices’ experiences disposing of and preventing the diversion of controlled substances in home settings."
+      ]
+    },
+    {
+      "id": "gao-20-378-KP04",
+      "statement": "GAO interviewed officials from 11 selected state hospice associations and seven selected hospices.",
+      "category": "procedure",
+      "tier": "should",
+      "source_quotes": [
+        "we interviewed officials from 11 selected state hospice associations and seven selected hospices."
+      ]
+    },
+    {
+      "id": "gao-20-378-KP05",
+      "statement": "The information GAO obtained from these interviews is not generalizable.",
+      "category": "caveat",
+      "tier": "should",
+      "source_quotes": [
+        "The information obtained from these interviews is not generalizable, but provided us with valuable examples of hospices’ experiences with the disposal of controlled substances."
+      ]
+    },
+    {
+      "id": "gao-20-378-KP06",
+      "statement": "DEA's 2014 rulemaking clarified that home hospice personnel could not dispose of a deceased patient's controlled substances unless a state or local law authorized them to dispose of the patient's property.",
+      "category": "explanation",
+      "tier": "should",
+      "source_quotes": [
+        "which DEA issued in 2014",
+        "the DEA rulemaking clarified that home hospice personnel could not dispose of a deceased patient’s controlled substances unless authorized to dispose of the patient’s property by a state or local law."
+      ]
+    },
+    {
+      "id": "gao-20-378-KP07",
+      "statement": "Under the SUPPORT Act, qualified hospice employees may dispose of a patient's unused controlled substances onsite after the patient's death or after the controlled substance expires.",
+      "category": "explanation",
+      "tier": "should",
+      "source_quotes": [
+        "to dispose of a patient’s unused controlled substances onsite and in accordance with all applicable laws after the patient’s death or the controlled substance expires."
+      ]
+    },
+    {
+      "id": "gao-20-378-KP08",
+      "statement": "Under the SUPPORT Act, only the hospice patient's DEA-registered physician can dispose of the patient's controlled substances when the plan of care has been modified.",
+      "category": "distinction",
+      "tier": "should",
+      "source_quotes": [
+        "under the SUPPORT Act, only a hospice patient’s DEA-registered physician can dispose of the patient’s controlled substances if the plan of care has been modified."
+      ]
+    },
+    {
+      "id": "gao-20-378-KP09",
+      "statement": "According to DEA officials, DEA's oversight of controlled substance disposal in home hospices is limited to instances of suspected or actual diversion.",
+      "category": "finding",
+      "tier": "must",
+      "source_quotes": [
+        "According to DEA officials, DEA’s oversight of the disposal of controlled substances in home hospices is limited to instances of suspected or actual diversion."
+      ]
+    },
+    {
+      "id": "gao-20-378-KP10",
+      "statement": "CMS's Hospice Conditions of Participation require Medicare-certified hospices to have written policies and procedures for the disposal of controlled substances in the patient's home.",
+      "category": "explanation",
+      "tier": "should",
+      "source_quotes": [
+        "Medicare-certified hospices, including the seven we selected for our review, are required by CMS’s Hospice Conditions of Participation to have written policies and procedures for the safe disposal of controlled substances in a patient’s home."
+      ]
+    },
+    {
+      "id": "gao-20-378-KP11",
+      "statement": "CMS does not oversee the disposal process.",
+      "category": "finding",
+      "tier": "must",
+      "source_quotes": [
+        "CMS does not oversee the disposal process."
+      ]
+    },
+    {
+      "id": "gao-20-378-KP12",
+      "statement": "After the 2014 DEA rulemaking, some states enacted laws granting hospice employees authority to dispose of patients' unused controlled substances.",
+      "category": "explanation",
+      "tier": "should",
+      "source_quotes": [
+        "prior to the DEA rulemaking in 2014",
+        "After the DEA rulemaking, some states enacted laws granting authority to hospice employees to dispose of patients’ unused controlled substances"
+      ]
+    },
+    {
+      "id": "gao-20-378-KP13",
+      "statement": "Hospices in some states without disposal laws began or resumed disposing of controlled substances in patients' homes after the SUPPORT Act was enacted in 2018.",
+      "category": "finding",
+      "tier": "must",
+      "source_quotes": [
+        "Hospices in some states without laws on the disposal of controlled substances in home hospice began, or resumed, disposing controlled substances in patients’ homes following the enactment of the SUPPORT Act in 2018."
+      ]
+    },
+    {
+      "id": "gao-20-378-KP14",
+      "statement": "One hospice had not begun disposing of controlled substances because its state department of health directed it to wait until a state law granted hospices disposal authority.",
+      "category": "example",
+      "tier": "should",
+      "source_quotes": [
+        "an official from one hospice told us that their hospice had not begun disposing of these medications with the enactment of the SUPPORT Act because the state department of health directed it not to do so until a state law granting disposal authority to hospices had been enacted."
+      ]
+    },
+    {
+      "id": "gao-20-378-KP15",
+      "statement": "According to officials from the selected hospices and state hospice associations, hospices use various strategies or best practices to try to mitigate diversion risks.",
+      "category": "finding",
+      "tier": "must",
+      "source_quotes": [
+        "According to officials we interviewed from the selected hospices and state hospice associations, hospices utilize various strategies or best practices to attempt to mitigate diversion risks"
+      ]
+    },
+    {
+      "id": "gao-20-378-KP16",
+      "statement": "Officials from five hospices and five state hospice associations said patient and family education on controlled substances and their disposal begins or should begin at hospice admission or as soon as possible afterward.",
+      "category": "finding",
+      "tier": "should",
+      "source_quotes": [
+        "officials from five hospices and five state hospice associations said that patient and family member education on controlled substances and their disposal begins or should begin upon the patient’s admission into hospice care or as soon as possible thereafter."
+      ]
+    },
+    {
+      "id": "gao-20-378-KP17",
+      "statement": "Officials from four hospices and two state hospice associations said nurses generally conduct prescription drug counts at every visit to check whether the proper amounts of medications remain.",
+      "category": "finding",
+      "tier": "should",
+      "source_quotes": [
+        "Officials from four hospices and two state hospice associations told us that, in general, nurses conduct prescription drug counts at every visit to check if the proper amounts of medications remain."
+      ]
+    },
+    {
+      "id": "gao-20-378-KP18",
+      "statement": "A hospice may use a lockbox to store the patient's medications when diversion is a suspected risk or children are present in the home.",
+      "category": "finding",
+      "tier": "should",
+      "source_quotes": [
+        "If diversion is suspected to be a risk or if there are children present in the patient’s home, a hospice may choose to use a lockbox to store the patient’s medications and limit access to only an alert patient or their caregivers."
+      ]
+    },
+    {
+      "id": "gao-20-378-KP19",
+      "statement": "One state hospice association official and one hospice official said disposal methods such as in-home disposal products are an extra expense or cost prohibitive.",
+      "category": "finding",
+      "tier": "should",
+      "source_quotes": [
+        "An official from one state hospice association said that most of its members do not use a drug disposal process, which may include a mail-back program or in- home disposal product, because it is an extra expense",
+        "an official from one hospice said that after pricing an in-home disposal product, their hospice decided it was cost prohibitive."
+      ]
+    },
+    {
+      "id": "gao-20-378-KP20",
+      "statement": "One hospice official said disposal can sometimes be a time-consuming and resource-intensive activity.",
+      "category": "finding",
+      "tier": "should",
+      "source_quotes": [
+        "One hospice official said that disposal can sometimes be a time-consuming and resource-intensive activity."
+      ]
+    },
+    {
+      "id": "gao-20-378-KP21",
+      "statement": "One hospice official said it is a challenge when a witness is unavailable or unwilling to participate in a drug count or disposal.",
+      "category": "finding",
+      "tier": "should",
+      "source_quotes": [
+        "One hospice official told us that it is a challenge when a witness is not available or is unwilling to participate in a drug count or disposal."
+      ]
+    },
+    {
+      "id": "gao-20-378-KP22",
+      "statement": "Officials from two hospices and three state hospice associations indicated that a family's refusal to dispose of a patient's remaining medications can be a challenge.",
+      "category": "finding",
+      "tier": "should",
+      "source_quotes": [
+        "Officials from two hospices and three state hospice associations indicated that a family’s refusal to dispose of a patient’s remaining medications can be a challenge"
+      ]
+    },
+    {
+      "id": "gao-20-378-KP23",
+      "statement": "Hospice officials told GAO that inconsistencies between state laws and federal law can cause challenges.",
+      "category": "finding",
+      "tier": "must",
+      "source_quotes": [
+        "Hospice officials told us that inconsistencies between state laws and federal law can cause challenges."
+      ]
+    },
+    {
+      "id": "gao-20-378-KP24",
+      "statement": "Officials from four selected hospices said limiting disposal to physicians when a patient's plan of care is modified would be a challenge.",
+      "category": "finding",
+      "tier": "must",
+      "source_quotes": [
+        "Officials from two hospices in these states indicated it will be a challenge for disposal to be limited to physicians when a patient’s plan of care is modified.",
+        "Similarly, officials from two other selected hospices in states without disposal laws also stated that this would be a challenge."
+      ]
+    },
+    {
+      "id": "gao-20-378-KP25",
+      "statement": "The Departments of Justice and Health and Human Services provided technical comments on a draft of the report, which GAO incorporated as appropriate.",
+      "category": "finding",
+      "tier": "should",
+      "source_quotes": [
+        "We provided a draft of this report to the Departments of Justice and Health and Human Services for review.",
+        "The Departments of Justice and Health and Human Services provided technical comments, which we incorporated as appropriate."
+      ]
+    }
+  ]
+}
