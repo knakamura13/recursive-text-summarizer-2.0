@@ -9,6 +9,7 @@
 	import {
 		FIELD_LABEL,
 		fieldErrorsFrom,
+		fieldLabel,
 		isAdvancedField,
 		noticeFieldErrors,
 		PROVIDER_LABEL,
@@ -130,6 +131,12 @@
 		const fields = new Set([...local, ...(Object.keys(reportedErrors) as RunConfigField[])]);
 		return [...fields].filter((field) => FIELD_LABEL[field] !== undefined);
 	});
+	/** Errors of fields this form does not show. They still block Start, so the reasons spell them out. */
+	const unshownErrors = $derived(
+		Object.entries({ ...reportedErrors, ...localErrors })
+			.filter(([field, message]) => message && FIELD_LABEL[field as RunConfigField] === undefined)
+			.map(([field, message]) => `${fieldLabel(field)}: ${message}`)
+	);
 	const activeRun = $derived(activity.activeRun);
 
 	$effect(() => {
@@ -202,6 +209,7 @@
 		}
 		if (activeRun) list.push({ run: activeRun });
 		if (fieldsToFix.length > 0) list.push({ fields: fieldsToFix });
+		for (const text of unshownErrors) list.push({ text });
 		if (ready && valid && !activeRun) {
 			if (!checked) list.push({ text: 'Checking the configuration…', pending: true });
 			else if (preflightError) {

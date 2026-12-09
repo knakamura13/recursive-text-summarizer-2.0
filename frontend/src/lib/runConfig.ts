@@ -72,6 +72,14 @@ export const FIELD_LABEL: Partial<Record<RunConfigField, string>> = {
 	max_merge_children: 'Max summaries per merge'
 };
 
+/** A field's label, or its name in words for a field the form does not show. */
+export function fieldLabel(field: string): string {
+	const label = FIELD_LABEL[field as RunConfigField];
+	if (label !== undefined) return label;
+	const words = field.replaceAll('_', ' ');
+	return words.charAt(0).toUpperCase() + words.slice(1);
+}
+
 /** Whether a field sits in the Advanced section, which may be collapsed. */
 export function isAdvancedField(field: string): boolean {
 	return (ADVANCED_FIELDS as readonly string[]).includes(field);
@@ -138,12 +146,15 @@ export function validateRunConfig(
 					: `Enter a value from ${formatCount(limit.min)} to ${formatCount(limit.max)}.`;
 		}
 	}
+	// The form does not show the overlap, so the message goes to Segment size,
+	// the field the user can change to fix it.
 	if (
 		!errors.overlap_tokens &&
+		!errors.chunk_tokens &&
 		config.chunk_tokens !== null &&
 		config.overlap_tokens >= config.chunk_tokens
 	) {
-		errors.overlap_tokens = 'Must be smaller than the chunk size.';
+		errors.chunk_tokens = `Enter more than the segment overlap of ${formatCount(config.overlap_tokens)} tokens.`;
 	}
 	return errors;
 }

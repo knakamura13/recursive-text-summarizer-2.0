@@ -234,3 +234,28 @@ test('a rejected Start gives focus back to the Start button', async ({ page }) =
 	await expect(page.getByRole('alert').filter({ hasText: 'Ollama stopped answering.' })).toBeVisible();
 	await expect(start).toBeFocused();
 });
+
+test('an overlap above the typed segment size shows at Segment size and blocks Start', async ({ page }) => {
+	await setup(page, { settings: makeSettings({ defaults: defaultRunConfig({ overlap_tokens: 256 }) }) });
+	await page.goto(`/documents/${DOC}`);
+	const form = page.locator('form.start-form');
+	const start = page.getByRole('button', { name: 'Start Run' });
+	await expect(start).toBeEnabled();
+
+	await form.getByText('Advanced', { exact: true }).click();
+	const segment = form.getByLabel('Segment size (tokens)');
+	await typeInto(page, segment, '128');
+	await segment.press('Tab');
+
+	await expect(form.locator('#start-chunk_tokens-error')).toHaveText('Enter more than the segment overlap of 256 tokens.');
+	await expect(page.locator('#start-reasons')).toContainText('Fix this setting: Segment size (tokens) in Advanced.');
+	await expect(start).toBeDisabled();
+});
+
+test('an invalid setting the form does not show still blocks Start with a reason', async ({ page }) => {
+	await setup(page, { settings: makeSettings({ defaults: defaultRunConfig({ safety_margin_fraction: 0.9 }) }) });
+	await page.goto(`/documents/${DOC}`);
+
+	await expect(page.locator('#start-reasons')).toContainText('Safety margin fraction: Enter a value from 0 to 0.5.');
+	await expect(page.getByRole('button', { name: 'Start Run' })).toBeDisabled();
+});

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { RunConfig } from '$lib/api/types';
-import { isAdvancedField, noticeFieldErrors, runConfigPatch, validateRunConfig } from '$lib/runConfig';
+import { fieldLabel, isAdvancedField, noticeFieldErrors, runConfigPatch, validateRunConfig } from '$lib/runConfig';
 
 function config(overrides: Partial<RunConfig> = {}): RunConfig {
 	return {
@@ -132,5 +132,25 @@ describe('isAdvancedField', () => {
 		expect(isAdvancedField('max_merge_children')).toBe(true);
 		expect(isAdvancedField('target_words')).toBe(false);
 		expect(isAdvancedField('model')).toBe(false);
+	});
+});
+
+describe('validateRunConfig for the segment overlap', () => {
+	it('puts an overlap that is not below the segment size on Segment size, which the form shows', () => {
+		const errors = validateRunConfig(config({ overlap_tokens: 256, chunk_tokens: 128 }));
+		expect(errors.chunk_tokens).toBe('Enter more than the segment overlap of 256 tokens.');
+		expect(errors.overlap_tokens).toBeUndefined();
+	});
+
+	it('keeps a Segment size error of its own', () => {
+		const errors = validateRunConfig(config({ overlap_tokens: 256, chunk_tokens: 100 }));
+		expect(errors.chunk_tokens).toBe('Enter at least 128.');
+	});
+});
+
+describe('fieldLabel', () => {
+	it('uses the form label, or the name in words for a field the form does not show', () => {
+		expect(fieldLabel('chunk_tokens')).toBe('Segment size (tokens)');
+		expect(fieldLabel('safety_margin_fraction')).toBe('Safety margin fraction');
 	});
 });

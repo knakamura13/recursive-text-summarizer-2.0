@@ -3,6 +3,7 @@
 	import {
 		ADVANCED_FIELDS,
 		FIELD_LABEL,
+		fieldLabel,
 		type NumericRunConfigField,
 		type RunConfigErrors,
 		type RunConfigField
@@ -172,6 +173,13 @@
 	});
 
 	const keyMissing = $derived(openrouter && openrouterKeyProblem !== null);
+
+	/** Shown errors of fields this form has no control for, listed below it so none is silent. */
+	const unshownErrors = $derived(
+		(Object.entries(shown) as [RunConfigField, string | undefined][]).filter(
+			([field, message]) => message && FIELD_LABEL[field] === undefined
+		)
+	);
 
 	function describedBy(field: keyof RunConfigErrors, hasHint = true): string | undefined {
 		const ids: string[] = [];
@@ -377,6 +385,10 @@
 			{/each}
 		</div>
 	</details>
+
+	{#each unshownErrors as [field, message] (field)}
+		<p class="field-error" role="alert">{fieldLabel(field)}: {message}</p>
+	{/each}
 </div>
 
 <style>
