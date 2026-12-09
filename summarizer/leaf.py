@@ -371,7 +371,11 @@ def split_segment(segment: SourceSegment) -> tuple[SourceSegment, SourceSegment]
 
 
 def combine_split_nodes(nodes: Sequence[SummaryNode]) -> SummaryNode:
-    """Join the leaf records for the parts of one split segment, in source order."""
+    """Join the records answered for the parts of one split request, in order.
+
+    The parts are the halves of one segment's source, or of one merge's
+    children, so they share a level.
+    """
     return SummaryNode(
         summary=" ".join(node.summary.strip() for node in nodes),
         content_units=tuple(unit for node in nodes for unit in node.content_units),
@@ -381,8 +385,10 @@ def combine_split_nodes(nodes: Sequence[SummaryNode]) -> SummaryNode:
         quotations=tuple(item for node in nodes for item in node.quotations)[
             :MAX_QUOTATIONS_PER_NODE
         ],
-        provenance=nodes[0].provenance,
-        level=0,
+        provenance=tuple(
+            dict.fromkeys(identifier for node in nodes for identifier in node.provenance)
+        ),
+        level=nodes[0].level,
     )
 
 
@@ -420,8 +426,12 @@ def extract_leaf(
                 message="the answer reached the output limit, so its source is split in two",
             )
         )
-        return combine_split_nodes(
-            [
+        extracted = []
+        for part in parts:
+            # A part is a new first request, which `generate_observed` does
+            # not check for a stop, so a stopped run would keep extracting.
+            observer.raise_if_stopped(f"before extracting part of {item.work_id}")
+            extracted.append(
                 extract_leaf(
                     part,
                     build_request,
@@ -430,9 +440,8 @@ def extract_leaf(
                     observer,
                     splits_left=splits_left - 1,
                 )
-                for part in parts
-            ]
-        )
+            )
+        return combine_split_nodes(extracted)
 
 
 def build_leaf_request(

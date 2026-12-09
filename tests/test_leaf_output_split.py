@@ -12,7 +12,7 @@ from summarizer.direct import DOCUMENT_SEGMENT_ID, summarize_direct
 from summarizer.ingestion import ingest_text
 from summarizer.leaf import summarize_segments
 from summarizer.providers.base import GenerationRequest, GenerationResult, OutputLimitError
-from summarizer.runtime.observers import ItemFailedError
+from summarizer.runtime.observers import ItemFailedError, PipelineStopped, RuntimeObserver
 from summarizer.segmentation import SegmentationConfig, segment_document
 from summarizer.tokenization import ConservativeUtf8TokenCounter
 
@@ -80,10 +80,12 @@ def _one_segment():
     )
 
 
-def _summarize(provider: OverflowingProvider):
+def _summarize(provider: OverflowingProvider, observer: RuntimeObserver | None = None):
     segments = _one_segment()
     assert len(segments) == 1
-    return summarize_segments(segments, provider, model="m", timeout_seconds=30)
+    return summarize_segments(
+        segments, provider, model="m", timeout_seconds=30, observer=observer
+    )
 
 
 def test_a_leaf_cut_off_at_the_output_limit_is_extracted_in_two_halves() -> None:
@@ -148,3 +150,12 @@ def test_a_direct_request_cut_off_at_the_output_limit_splits_like_a_leaf() -> No
     assert len(provider.requests) == 3
     assert node.provenance == (DOCUMENT_SEGMENT_ID,)
     assert len(node.content_units) == 2
+
+
+def test_a_stop_requested_during_a_cut_off_leaf_extracts_no_half() -> None:
+    provider = OverflowingProvider(limit=len(DOCUMENT) - 1)
+
+    with pytest.raises(PipelineStopped):
+        _summarize(provider, RuntimeObserver(should_stop=lambda: bool(provider.requests)))
+
+    assert len(provider.requests) == 1
