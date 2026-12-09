@@ -2009,3 +2009,41 @@ def test_a_recheck_contradiction_hidden_by_reduction_keeps_earlier_support_away(
     assert claim["claim_id"].startswith("V02C")
     assert claim["verifier_verdicts"] == ["supported", "contradicted"]
     assert claim["downgrades"] == ["conflicting_evidence"]
+
+
+@pytest.mark.parametrize(
+    ("follower", "published"),
+    [
+        ("This year, the survey ended in May.", True),
+        ("It rained in March.", True),
+        ("She said the reservoir rose in March.", False),
+        ("This shows the reservoir rose in March.", False),
+    ],
+)
+def test_only_a_sentence_that_refers_back_is_dropped_after_a_removed_sentence(
+    tmp_path, follower, published
+) -> None:
+    def decide(claim, request):
+        text = claim["span_text"].strip()
+        if text == _LEAD_PADDED:
+            return "insufficiently_supported"
+        return "supported", text
+
+    run, _provider, audit_path = _finalize_draft(
+        tmp_path,
+        source=f"{_LEAD} {follower} {_CLOSING}",
+        draft=f"{_LEAD_PADDED} {follower} {_CLOSING}",
+        decide=decide,
+        max_repair_passes=0,
+    )
+
+    result = run()
+
+    audit = json.loads(audit_path.read_text(encoding="utf-8"))
+    removed = {item["text"]: item for item in audit["publication"]["removed_sentences"]}
+    if published:
+        assert result.text == f"{follower} {_CLOSING}"
+        assert follower not in removed
+    else:
+        assert result.text == _CLOSING
+        assert removed[follower]["verdict"] == "orphaned_reference"

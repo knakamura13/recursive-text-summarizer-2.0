@@ -966,14 +966,60 @@ _REFERENCE_OPENER = re.compile(
 )
 
 
+# A demonstrative before a time or measure noun names a time of its own
+# ("This year", "That same day"), not something in the sentence before.
+_TIME_DEMONSTRATIVE = re.compile(
+    r"^[\W_]*(?:this|that|these|those)\s+(?:(?:same|past|coming|last|next|very)\s+)?"
+    r"(?:year|years|month|months|week|weeks|weekend|weekends|day|days|night|nights|"
+    r"morning|mornings|afternoon|evening|hour|hours|minute|minutes|season|seasons|"
+    r"quarter|quarters|decade|decades|century|time|times|spring|summer|fall|autumn|"
+    r"winter|semester|term|period|cycle)\b",
+    flags=re.IGNORECASE,
+)
+# An impersonal "it" stands for nothing: weather ("It rained"), or a linking
+# verb before an adjective, "that" or "to" ("It is unclear", "It seems that").
+_WEATHER_IT = re.compile(
+    r"^[\W_]*it\s+(?:rain|snow|hail|drizzl|pour|thunder|storm)\w*\b",
+    flags=re.IGNORECASE,
+)
+_LINKING_IT = re.compile(
+    r"^[\W_]*it(?:['\u2019]s\s+|\s+(?:is|was|seems|seemed|appears|appeared|remains|"
+    r"remained|becomes|became|(?:has|had|will|would|may|might|could)\s+(?:been|be|become))\s+)"
+    r"(?:not\s+)?(?P<next>[^\W\d_][\w'-]*)",
+    flags=re.IGNORECASE,
+)
+# Words after a linking verb that start a noun phrase, so "it" names a thing:
+# "It was the largest rise".
+_NOUN_PHRASE_START = frozenset(
+    """a an the this that these those his her its their our my your one some
+    any each every no part also still now""".split()
+)
+
+
+def _impersonal_it(text: str) -> bool:
+    if _WEATHER_IT.match(text):
+        return True
+    match = _LINKING_IT.match(text)
+    if match is None:
+        return False
+    following = match["next"].casefold()
+    if following in {"that", "to"}:
+        return True
+    return following not in _NOUN_PHRASE_START
+
+
 def opens_with_reference(text: str) -> bool:
     """True when `text` opens with a word that refers back to an earlier sentence.
 
     When the sentence before it is removed, that word is left without its
     antecedent, as a "She" whose person was named only in the removed
-    sentence (#219).
+    sentence (#219). A demonstrative naming a time ("This year") and an
+    impersonal "it" ("It rained", "It is unclear") refer to nothing earlier.
     """
-    return bool(_REFERENCE_OPENER.match(text.strip()))
+    stripped = text.strip()
+    if not _REFERENCE_OPENER.match(stripped):
+        return False
+    return not (_TIME_DEMONSTRATIVE.match(stripped) or _impersonal_it(stripped))
 
 
 _SOURCE_PARAGRAPH_BREAK = re.compile(r"\n[ \t]*\n")

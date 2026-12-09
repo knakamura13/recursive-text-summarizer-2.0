@@ -844,6 +844,15 @@ def test_unstated_text_names_the_longest_unquoted_stretch_as_written() -> None:
         ("Shepherds moved the flock.", False),
         ("Dana Okafor said the reservoir rose.", False),
         ("Item counts rose.", False),
+        ("This year, the survey ended in May.", False),
+        ("That same day the gates closed.", False),
+        ("It rained in March.", False),
+        ("It is unclear whether the gates closed.", False),
+        ("It seems that the gates closed.", False),
+        ("It appears to have closed.", False),
+        ("It was the largest rise.", True),
+        ("It rose 12 feet.", True),
+        ("This shows the reservoir rose.", True),
     ],
 )
 def test_a_sentence_that_opens_with_a_reference_word_is_recognized(text: str, expected: bool) -> None:
