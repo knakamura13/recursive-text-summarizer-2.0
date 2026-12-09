@@ -212,6 +212,8 @@ export interface Preflight {
 	document_tokens: number | null;
 	estimated_leaf_count: number | null;
 	estimated_model_calls: number | null;
+	/** Seconds at the pace earlier Runs of this provider and model measured; null before any. */
+	estimated_seconds?: number | null;
 	model_installed: boolean | null;
 	errors: Notice[];
 	warnings: Notice[];
@@ -273,11 +275,23 @@ export interface CurrentItem {
 	attempt: number | null;
 }
 
+/** Model calls of one kind that an Attempt timed. */
+export interface CallPace {
+	kind: string;
+	calls: number;
+	seconds: number;
+	items: number;
+	call_seconds: number;
+	recent_seconds: number | null;
+}
+
 export interface RunProgress {
 	cursor: number;
 	attempt_number: number | null;
 	started_at: string | null;
 	elapsed_seconds: number | null;
+	/** Time the Run's earlier Attempts ran; total time is this plus elapsed. */
+	earlier_attempts_seconds?: number;
 	stage: StageName | null;
 	stages: StageProgress[];
 	leaves: CountProgress;
@@ -287,6 +301,7 @@ export interface RunProgress {
 	current_items: CurrentItem[];
 	eta_seconds: number | null;
 	eta_basis: string | null;
+	call_paces?: CallPace[];
 }
 
 export interface Run {

@@ -44,7 +44,12 @@ from summarizer_web.services.events_service import (
     run_directory,
 )
 from summarizer_web.services import openrouter_service
-from summarizer_web.services.progress_service import ACTIVE_RUN_STATES, now_iso, read_progress
+from summarizer_web.services.progress_service import (
+    ACTIVE_RUN_STATES,
+    earlier_attempts_seconds,
+    now_iso,
+    read_progress,
+)
 from summarizer_web.worker.projections import tree_items
 from summarizer_web.worker.supervisor import get_supervisor
 
@@ -177,7 +182,13 @@ def _run_active_error(active: sqlite3.Row) -> ApiError:
 
 def _run_with_progress(connection: sqlite3.Connection, row: sqlite3.Row, *, any_active: bool) -> RunResponse:
     attempt = _latest_attempts(connection, [row["run_id"]]).get(row["run_id"])
-    return _to_response(row, attempt, any_active=any_active, progress=read_progress(row, attempt))
+    earlier = (
+        earlier_attempts_seconds(connection, row["run_id"], attempt["attempt_number"])
+        if attempt is not None
+        else 0.0
+    )
+    progress = read_progress(row, attempt, earlier_attempts_seconds=earlier)
+    return _to_response(row, attempt, any_active=any_active, progress=progress)
 
 
 def get_run(run_id: str) -> RunResponse:

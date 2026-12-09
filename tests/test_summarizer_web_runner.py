@@ -346,3 +346,55 @@ def test_failure_detail_is_bounded_to_4_kb() -> None:
         RuntimeError("é" * 5000), host="h", model="m", timeout_seconds=1.0, stage=None, item=None
     )
     assert len(failure.detail.encode("utf-8")) <= 4096
+
+
+class _CallLog:
+    def __init__(self) -> None:
+        self.calls: list[tuple[str, object]] = []
+
+    def on_call_started(self, request) -> int:
+        self.calls.append(("started", request.schema_name))
+        return len(self.calls)
+
+    def on_call_finished(self, token, *, ok: bool) -> None:
+        self.calls.append(("finished", ok))
+
+
+def test_the_timed_provider_reports_each_call_and_its_outcome() -> None:
+    from summarizer.providers.base import GenerationRequest
+
+    class Answering:
+        def generate(self, request):
+            return GenerationResult(text="ok", provider="scripted", model="m")
+
+    class Failing:
+        def generate(self, request):
+            raise ProviderTimeoutError("slow")
+
+    request = GenerationRequest(
+        model="m", instructions="Summarize.", input_text="Text.", timeout_seconds=10, schema_name="s",
+        response_schema={},
+    )
+    log = _CallLog()
+    assert runner.TimedProvider(Answering(), log).generate(request).text == "ok"
+    with pytest.raises(ProviderTimeoutError):
+        runner.TimedProvider(Failing(), log).generate(request)
+    assert log.calls == [("started", "s"), ("finished", True), ("started", "s"), ("finished", False)]
+
+
+def test_a_run_keeps_the_paces_of_its_model_calls(
+    paged_run: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    provider = ScriptedProvider()
+    _use_provider(monkeypatch, provider)
+
+    assert _execute(paged_run) == "completed"
+
+    progress = json.loads(_run(paged_run)["progress_json"])
+    paces = {pace["kind"]: pace for pace in progress["call_paces"]}
+    leaf_count = sum(1 for operation in provider.operations() if operation.startswith("S"))
+    assert paces["leaf"]["calls"] == leaf_count
+    merge_calls = sum(1 for operation in provider.operations() if operation.startswith("L"))
+    assert paces["merge"]["calls"] == merge_calls > 0
+    assert paces["editorial"]["calls"] == 1
+    assert sum(pace["calls"] for pace in paces.values()) == len(provider.operations())

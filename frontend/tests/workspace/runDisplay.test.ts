@@ -1,13 +1,18 @@
 import { describe, expect, it } from 'vitest';
-import type { RunConfig, RunProgress } from '../../src/lib/api/types';
+import type { Run, RunConfig, RunProgress } from '../../src/lib/api/types';
 import {
 	activeStageBar,
+	attemptLine,
 	describeConfig,
 	evidenceLabel,
+	failureWhere,
 	liveElapsed,
 	liveEta,
 	reaskNote,
-	stageRows
+	runAnnouncement,
+	runTimeLabel,
+	stageRows,
+	totalSeconds
 } from '../../src/lib/components/workspace/runDisplay';
 
 function progress(overrides: Partial<RunProgress> = {}): RunProgress {
@@ -65,7 +70,7 @@ describe('stageRows', () => {
 			'verifying',
 			'publishing'
 		]);
-		expect(rows[0].notes[0]).toMatch(/hierarchical/);
+		expect(rows[0].notes[0]).toBe('Strategy: Hierarchical (segments, then merges)');
 		expect(rows[2]).toMatchObject({ state: 'active', counts: '12 of 40 segments' });
 		expect(rows[2].notes).toEqual(['3 reused from earlier work', '1 failed']);
 		expect(rows[3].state).toBe('pending');
@@ -87,6 +92,31 @@ describe('stageRows', () => {
 		expect(rows[3].counts).toBe('11 of 11 merges');
 		expect(rows[3].notes).toEqual(['Level 1: 9 of 9', 'Level 2: 2 of 2']);
 		expect(rows[5]).toMatchObject({ counts: '5 of 18 claims checked', notes: ['Repair pass 1'] });
+	});
+
+	it('shows the stage a stopped Attempt ended in as stopped there, not active', () => {
+		const stopped = progress({
+			stage: 'verifying',
+			stages: [{ stage: 'verifying', state: 'active', completed: 5, total: 18, detail: null }]
+		});
+		const verifying = stageRows(stopped, 'stopped')[5];
+		expect(verifying).toMatchObject({ state: 'ended', stateText: 'stopped here' });
+		expect(stageRows(stopped, 'failed')[5].stateText).toBe('failed here');
+		expect(stageRows(stopped, 'running')[5]).toMatchObject({ state: 'active', stateText: 'active' });
+		expect(stageRows(stopped, 'completed')[6]).toMatchObject({ state: 'skipped', stateText: 'skipped' });
+	});
+
+	it('counts segments, never items', () => {
+		const rows = stageRows(
+			progress({
+				stages: [
+					{ stage: 'segmenting', state: 'completed', completed: 40, total: 40, detail: null },
+					{ stage: 'writing', state: 'active', completed: 1, total: 1, detail: null }
+				]
+			})
+		);
+		expect(rows[1].counts).toBe('40 of 40 segments');
+		expect(rows[4].counts).toBeNull();
 	});
 
 	it('shows all stages pending before the first snapshot', () => {
@@ -133,7 +163,75 @@ describe('describeConfig', () => {
 			strategy: 'auto',
 			verify: true
 		} as RunConfig;
-		expect(describeConfig(config)).toBe('qwen4-35b-a3b-ud-q3-k-xl on llama.cpp · 300 words · auto strategy · verified');
-		expect(describeConfig({ ...config, provider: 'ollama', model: 'gemma3:4b' })).toMatch(/^gemma3:4b on Ollama /);
+		expect(describeConfig(config)).toBe('qwen4-35b-a3b-ud-q3-k-xl on llama.cpp, 300 words, Automatic strategy, verified');
+		expect(describeConfig({ ...config, strategy: 'direct', verify: false })).toMatch(/, Direct strategy, not verified$/);
+		expect(describeConfig({ ...config, provider: 'ollama', model: 'gemma3:4b' })).toMatch(/^gemma3:4b on Ollama, /);
+	});
+});
+
+function run(overrides: Partial<Run> = {}): Run {
+	return {
+		run_id: 'r1',
+		document_id: 'd1',
+		document_title: 'Bridge Report',
+		state: 'running',
+		requested_strategy: 'auto',
+		selected_strategy: 'direct',
+		config: { provider: 'ollama', model: 'm', target_words: 300, strategy: 'auto', verify: true } as RunConfig,
+		created_at: '2026-12-08T01:00:00Z',
+		updated_at: '2026-12-08T01:59:00Z',
+		attempt: {
+			attempt_id: 'a2',
+			attempt_number: 2,
+			state: 'running',
+			started_at: '2026-12-08T01:50:00Z',
+			ended_at: null,
+			failure: null
+		},
+		attempt_count: 2,
+		failure: null,
+		can_stop: true,
+		can_resume: false,
+		progress: null,
+		...overrides
+	} as Run;
+}
+
+describe('Run times', () => {
+	const now = Date.parse('2026-12-08T02:00:00Z');
+
+	it('dates a live Run by its current Attempt, not by when the Run was created', () => {
+		expect(runTimeLabel(run(), now)).toBe('started 10 min ago');
+		expect(attemptLine(run(), now)).toBe('Attempt 2, Direct, started 10 min ago');
+	});
+
+	it('dates a finished Run by when its last Attempt ended', () => {
+		const ended = run({
+			state: 'stopped',
+			attempt: { ...run().attempt!, state: 'stopped', ended_at: '2026-12-08T01:55:00Z' }
+		});
+		expect(runTimeLabel(ended, now)).toBe('ended 5 min ago');
+		expect(runTimeLabel(run({ attempt: null }), now)).toBe('created 1 h ago');
+	});
+
+	it('adds the earlier Attempts to the total time', () => {
+		expect(totalSeconds(progress({ earlier_attempts_seconds: 336 }), 600)).toBe(936);
+		expect(totalSeconds(progress({ earlier_attempts_seconds: 0 }), 600)).toBeNull();
+		expect(totalSeconds(progress(), 600)).toBeNull();
+		expect(totalSeconds(null, 600)).toBeNull();
+	});
+});
+
+describe('announcements and failure text', () => {
+	it('announces a Run state change in words', () => {
+		expect(runAnnouncement('running', 'Bridge Report')).toBe('Run in progress on Bridge Report');
+		expect(runAnnouncement('queued', 'Bridge Report')).toBe('Run waiting to start on Bridge Report');
+		expect(runAnnouncement('stopping', 'Bridge Report')).toBe('Stopping the Run on Bridge Report');
+	});
+
+	it('says where an Attempt failed without a middle dot', () => {
+		expect(failureWhere('Summarizing', 'Segment 3')).toBe('In the Summarizing stage, on Segment 3.');
+		expect(failureWhere('Verifying', null)).toBe('In the Verifying stage.');
+		expect(failureWhere(null, null)).toBeNull();
 	});
 });

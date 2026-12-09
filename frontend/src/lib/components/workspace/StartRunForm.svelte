@@ -303,6 +303,11 @@
 				{#if preflight.estimated_model_calls !== null}
 					<div><dt>Model calls</dt><dd>about {formatCount(preflight.estimated_model_calls)}</dd></div>
 				{/if}
+				{#if preflight.estimated_seconds != null}
+					<div title="At the pace earlier Runs of this model measured">
+						<dt>Time</dt><dd data-testid="preflight-time">{formatEta(preflight.estimated_seconds).replace(/ left$/, '')}</dd>
+					</div>
+				{/if}
 			</dl>
 			{#if preflight.warnings.length > 0}
 				<ul class="notices">

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from collections.abc import Iterator
 from pathlib import Path
 
@@ -69,6 +70,43 @@ def test_short_document_goes_direct_with_the_model_window(
     # One direct summary plus the editorial call.
     assert (plain["estimated_leaf_count"], plain["estimated_model_calls"]) == (1, 2)
     assert verified["estimated_model_calls"] > plain["estimated_model_calls"]
+
+
+def test_the_time_estimate_uses_the_pace_of_earlier_runs_of_the_model(
+    client: TestClient, ollama: FakeOllama
+) -> None:
+    document = seed_document(text=SHORT_TEXT)
+    assert _preflight(client, verify=False)["estimated_seconds"] is None
+
+    from summarizer_web.db.connection import get_database
+    from summarizer_web.models.api import CallPace, RunProgress, StageProgress
+    from summarizer_web.services.progress_service import STAGES
+
+    snapshot = RunProgress(
+        cursor=1,
+        stages=[StageProgress(stage=stage, state="completed") for stage in STAGES],
+        call_paces=[
+            CallPace(kind="leaf", calls=2, seconds=60.0),
+            CallPace(kind="editorial", calls=1, seconds=12.0),
+            CallPace(kind="claim", calls=4, seconds=80.0, items=20),
+        ],
+    ).model_dump_json()
+    for model in (MODEL, "another-model"):
+        get_database().execute(
+            "INSERT INTO runs (run_id, document_id, revision_id, state, strategy, config_json, "
+            "created_at, updated_at, progress_json) VALUES (?, ?, ?, 'completed', 'auto', ?, "
+            "'2026-12-08T00:00:00+00:00', '2026-12-08T00:00:00+00:00', ?)",
+            (f"run-{model}", document.document_id, document.revision_id, json.dumps({"model": model}), snapshot),
+        )
+
+    plain = _preflight(client, verify=False)
+    verified = _preflight(client, verify=True, target_words=100, max_repair_passes=0)
+    # One direct call at 30 s and the editorial at 12 s.
+    assert plain["estimated_seconds"] == 42.0
+    # 100 words: about 18 claims, 4 batches of 5 at 20 s, and a decomposition
+    # call that borrows the claim pace.
+    assert verified["estimated_model_calls"] == 2 + 1 + 4
+    assert verified["estimated_seconds"] == 42.0 + 5 * 20.0
 
 
 def test_long_document_estimates_follow_the_pipeline_segmentation(

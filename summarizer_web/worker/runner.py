@@ -34,6 +34,9 @@ from summarizer.ingestion import SourceDocument
 from summarizer.pipeline import PipelineConfig, PipelineResult, run_pipeline
 from summarizer.providers.base import (
     ContextWindowProvider,
+    GenerationRequest,
+    GenerationResult,
+    ModelProvider,
     ProviderAuthenticationError,
     ProviderConnectionError,
     ProviderError,
@@ -70,7 +73,7 @@ from summarizer_web.services.events_service import (
     stop_flag_path,
     worker_lock_path,
 )
-from summarizer_web.services.progress_service import ProgressTracker, now_iso
+from summarizer_web.services.progress_service import ProgressTracker, measured_paces, now_iso
 from summarizer_web.services.settings_service import get_settings
 from summarizer_web.worker.projections import (
     TREE_KINDS,
@@ -396,6 +399,27 @@ class RunRecorder:
     def on_item(self, event: ItemEvent) -> None:
         self._guarded(self._record_item, event)
 
+    def on_call_started(self, request: GenerationRequest) -> int | None:
+        """Time a model call; the snapshot is written by the flusher, not per call."""
+        try:
+            with self._lock:
+                token = self.tracker.on_call_started(request.schema_name)
+                self._dirty = True
+                return token
+        except Exception:
+            _print_traceback()
+            return None
+
+    def on_call_finished(self, token: int | None, *, ok: bool) -> None:
+        if token is None:
+            return
+        try:
+            with self._lock:
+                self.tracker.on_call_finished(token, ok=ok)
+                self._dirty = True
+        except Exception:
+            _print_traceback()
+
     def _guarded(self, record, argument) -> None:
         try:
             with self._lock:
@@ -539,6 +563,28 @@ class RunRecorder:
             return True
 
 
+class TimedProvider:
+    """Reports when each model call starts and ends, for the Run's ETA.
+
+    It wraps the retrying provider, so a call's time includes its retries.
+    Cached results never reach it, so only real model calls are timed.
+    """
+
+    def __init__(self, provider: ModelProvider, recorder: RunRecorder) -> None:
+        self._provider = provider
+        self._recorder = recorder
+
+    def generate(self, request: GenerationRequest) -> GenerationResult:
+        token = self._recorder.on_call_started(request)
+        ok = False
+        try:
+            result = self._provider.generate(request)
+            ok = True
+            return result
+        finally:
+            self._recorder.on_call_finished(token, ok=ok)
+
+
 # --- The Attempt ------------------------------------------------------------------------
 
 
@@ -557,6 +603,7 @@ def _execute(
     revision,
     host: str,
     observer: RuntimeObserver,
+    recorder: RunRecorder | None = None,
 ) -> PipelineResult:
     text = Path(revision["canonical_path"]).read_text(encoding="utf-8")
     document = SourceDocument(text=text, source_id=revision["source_sha256"])
@@ -583,7 +630,11 @@ def _execute(
         )
         if window is not None:
             strategy = replace(strategy, context_window=window)
-    provider = RetryingProvider(raw_provider, RetryPolicy(max_attempts=config.max_retries))
+    provider: ModelProvider = RetryingProvider(
+        raw_provider, RetryPolicy(max_attempts=config.max_retries)
+    )
+    if recorder is not None:
+        provider = TimedProvider(provider, recorder)
     # Resume reuses the checkpoint of earlier Attempts; an Attempt that failed
     # before the pipeline opened its checkpoint leaves none to resume.
     resume = checkpoint_manifest_path(run_id).exists()
@@ -631,6 +682,23 @@ def _execute(
     )
 
 
+def _prior_paces(db, config: RunConfig) -> dict:
+    """Paces earlier Attempts and Runs of this provider and model measured."""
+    try:
+        connection = db.connect()
+        try:
+            return measured_paces(
+                connection,
+                provider=getattr(config, "provider", "ollama") or "ollama",
+                model=config.model,
+            )
+        finally:
+            connection.close()
+    except Exception:
+        _print_traceback()
+        return {}
+
+
 def run_job(run_id: str) -> str | None:
     """Execute the running Attempt of a Run; return the state it ended in.
 
@@ -657,6 +725,8 @@ def run_job(run_id: str) -> str | None:
         verify=bool(config.verify),
         target_words=config.target_words,
         max_merge_children=config.max_merge_children,
+        max_repair_passes=int(getattr(config, "max_repair_passes", 0) or 0),
+        prior_paces=_prior_paces(db, config),
     )
     recorder = RunRecorder(
         run_id=run_id,
@@ -685,7 +755,7 @@ def run_job(run_id: str) -> str | None:
         observer.raise_if_stopped("before preparing")
         if revision is None:
             raise RuntimeError("the Document's source revision is missing")
-        result = _execute(run_id, run_dir, config, revision, host, observer)
+        result = _execute(run_id, run_dir, config, revision, host, observer, recorder)
     except PipelineStopped:
         recorder.finish("stopped")
         return "stopped"
