@@ -19,7 +19,7 @@ from summarizer.grounding import (
     GroundingSelection,
     select_source_passages,
 )
-from summarizer.leaf import derive_provenance, validate_provenance
+from summarizer.leaf import combine_split_nodes, derive_provenance, validate_provenance
 from summarizer.merge import (
     MERGE_PROMPT_VERSION,
     build_merge_request,
@@ -33,6 +33,7 @@ from summarizer.providers.base import (
     GenerationRequest,
     GenerationResult,
     ModelProvider,
+    OutputLimitError,
 )
 from summarizer.runtime.items import ObservedItem, generate_observed, tree_node_id
 from summarizer.runtime.observers import RuntimeObserver, StageName, get_observer
@@ -88,6 +89,11 @@ class _PreparedMerge:
     preserved_provenance: tuple[str, ...]
     grounding: MergeGrounding
     descriptor: CacheDescriptor | None
+    # Builds the request for some of the children, by position, with the
+    # group's own source passages. Used when an answer is cut off.
+    request_for: Callable[[Sequence[int]], GenerationRequest] = field(
+        compare=False, repr=False
+    )
     section_id: str | None = None
 
     def parse(self, text: str) -> SummaryNode:
@@ -984,18 +990,26 @@ def _prepare_merge(
             if identifier not in grounded
         )
     )
-    request = build_merge_request(
-        [member.summary for member in members],
-        passages=selection.passages,
-        level=level,
-        source_id=source_id,
-        model=model,
-        timeout_seconds=timeout_seconds,
-        max_output_tokens=budget.output_allowance_tokens,
-        child_headings=child_headings,
-        section_headings=section_headings,
-    )
-    request = replace(request, audit_work_id=node_id)
+
+    def request_for(positions: Sequence[int]) -> GenerationRequest:
+        request = build_merge_request(
+            [members[position].summary for position in positions],
+            passages=selection.passages,
+            level=level,
+            source_id=source_id,
+            model=model,
+            timeout_seconds=timeout_seconds,
+            max_output_tokens=budget.output_allowance_tokens,
+            child_headings=(
+                None
+                if child_headings is None
+                else [child_headings[position] for position in positions]
+            ),
+            section_headings=section_headings,
+        )
+        return replace(request, audit_work_id=node_id)
+
+    request = request_for(range(len(members)))
     budget.require_request(
         measure_request_tokens(
             request,
@@ -1050,6 +1064,7 @@ def _prepare_merge(
             ),
         ),
         descriptor=descriptor,
+        request_for=request_for,
         section_id=section_id,
     )
 
@@ -1061,10 +1076,56 @@ def _execute_prepared_merge(
     observer: RuntimeObserver,
 ) -> object:
     """Make the merge call, re-asking a response that fails validation."""
-    return generate_observed(
-        item,
-        provider,
-        prepared.request,
-        lambda result: prepared.parse(result.text).model_dump(mode="json"),
-        observer=observer,
+    return _merge_children(
+        prepared, tuple(range(len(prepared.children))), provider, item, observer
+    ).model_dump(mode="json")
+
+
+def _merge_children(
+    prepared: _PreparedMerge,
+    positions: tuple[int, ...],
+    provider: ModelProvider,
+    item: ObservedItem,
+    observer: RuntimeObserver,
+) -> SummaryNode:
+    """Merge the children at `positions`, splitting them on a cut-off answer.
+
+    A merge answer tends to restate its children, so a long group can need
+    more output than the allowance holds, whatever length the prompt asks
+    for. An answer that stops at the output limit is not re-asked. The
+    children are split in two, each half is merged the same way, with the
+    group's source passages and checks, and the records are joined. A single
+    child is re-asked like any invalid answer, and fails its item once the
+    re-asks are spent.
+    """
+    splittable = len(positions) > 1
+    request = (
+        prepared.request
+        if len(positions) == len(prepared.children)
+        else prepared.request_for(positions)
     )
+    try:
+        return generate_observed(
+            item,
+            provider,
+            request,
+            lambda result: prepared.parse(result.text),
+            observer=observer,
+            unretried=(OutputLimitError,) if splittable else (),
+        )
+    except OutputLimitError:
+        assert splittable
+        observer.emit_item(
+            item.event(
+                "retrying",
+                message="the answer reached the output limit, so its children "
+                "are merged in two halves",
+            )
+        )
+        middle = len(positions) // 2
+        return combine_split_nodes(
+            [
+                _merge_children(prepared, half, provider, item, observer)
+                for half in (positions[:middle], positions[middle:])
+            ]
+        )
