@@ -73,7 +73,12 @@ from summarizer_web.services.events_service import (
     stop_flag_path,
     worker_lock_path,
 )
-from summarizer_web.services.progress_service import ProgressTracker, measured_paces, now_iso
+from summarizer_web.services.progress_service import (
+    ProgressTracker,
+    earlier_attempt_paces,
+    measured_paces,
+    now_iso,
+)
 from summarizer_web.services.settings_service import get_settings
 from summarizer_web.worker.projections import (
     TREE_KINDS,
@@ -682,16 +687,20 @@ def _execute(
     )
 
 
-def _prior_paces(db, config: RunConfig) -> dict:
-    """Paces earlier Attempts and Runs of this provider and model measured."""
+def _prior_paces(db, config: RunConfig, run_id: str, attempt_number: int) -> dict:
+    """Paces the Run's earlier Attempts measured, and for kinds they did not
+    time, the paces of earlier Runs of this provider and model."""
     try:
         connection = db.connect()
         try:
-            return measured_paces(
-                connection,
-                provider=getattr(config, "provider", "ollama") or "ollama",
-                model=config.model,
-            )
+            return {
+                **measured_paces(
+                    connection,
+                    provider=getattr(config, "provider", "ollama") or "ollama",
+                    model=config.model,
+                ),
+                **earlier_attempt_paces(connection, run_id, attempt_number),
+            }
         finally:
             connection.close()
     except Exception:
@@ -726,7 +735,7 @@ def run_job(run_id: str) -> str | None:
         target_words=config.target_words,
         max_merge_children=config.max_merge_children,
         max_repair_passes=int(getattr(config, "max_repair_passes", 0) or 0),
-        prior_paces=_prior_paces(db, config),
+        prior_paces=_prior_paces(db, config, run_id, attempt["attempt_number"]),
     )
     recorder = RunRecorder(
         run_id=run_id,

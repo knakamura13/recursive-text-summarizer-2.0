@@ -19,13 +19,13 @@ import math
 import re
 import sqlite3
 from collections import deque
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from threading import get_ident
 from time import monotonic
 
-from pydantic import ValidationError
+from pydantic import TypeAdapter, ValidationError
 
 from summarizer.compression import COMPRESSION_SCHEMA_NAME
 from summarizer.hierarchy import group_children
@@ -308,7 +308,8 @@ def _pace_of(pace: CallPace | None, *, recent: bool) -> float | None:
 
 
 class _Paces:
-    """Seconds per call by kind: this Attempt's measurements first, then earlier Runs'."""
+    """Seconds per call by kind: this Attempt's measurements first, then the prior
+    paces (the Run's earlier Attempts, then earlier Runs of the model)."""
 
     def __init__(self, measured: Mapping[str, CallPace], prior: Mapping[str, CallPace]) -> None:
         self._measured = measured
@@ -316,7 +317,7 @@ class _Paces:
         self.used_prior = False
 
     def pace(self, kind: str) -> float | None:
-        """This Attempt's recent pace of the kind, else earlier Runs' average pace of
+        """This Attempt's recent pace of the kind, else the prior average pace of
         it, then the same for related kinds, then for all calls together."""
         for kinds in ((kind,), _PACE_FALLBACK.get(kind, ())):
             for source, is_prior in ((self._measured, False), (self._prior, True)):
@@ -356,8 +357,9 @@ def estimate_eta(
     what the calls in flight are expected to take beyond their elapsed time.
 
     The pace of a kind is its busy time over its finished calls, so calls run
-    in parallel count once. Kinds this Attempt has not measured take the pace
-    of earlier Runs of the same provider and model, then of related kinds.
+    in parallel count once. Kinds this Attempt has not measured take the prior
+    pace (the Run's earlier Attempts, then earlier Runs of the same provider and
+    model), then that of related kinds.
     """
     remaining = remaining_model_calls(work)
     if remaining is None:
@@ -414,11 +416,11 @@ def _eta_basis(
     return basis
 
 
-def merge_paces(snapshots: list[RunProgress]) -> dict[str, CallPace]:
-    """Sum the measured paces of several snapshots by kind."""
+def merge_paces(pace_lists: Iterable[Iterable[CallPace]]) -> dict[str, CallPace]:
+    """Sum several lists of measured paces by kind."""
     totals: dict[str, CallPace] = {}
-    for snapshot in snapshots:
-        for pace in snapshot.call_paces:
+    for paces in pace_lists:
+        for pace in paces:
             known = totals.get(pace.kind)
             totals[pace.kind] = (
                 pace
@@ -450,10 +452,52 @@ def measured_paces(connection: sqlite3.Connection, *, provider: str, model: str)
     snapshots = []
     for row in rows:
         try:
-            snapshots.append(RunProgress.model_validate_json(row[0]))
+            snapshots.append(RunProgress.model_validate_json(row[0]).call_paces)
         except ValidationError:
             continue
     return merge_paces(snapshots)
+
+
+_PACE_LIST = TypeAdapter(list[CallPace])
+
+
+def keep_attempt_paces(
+    connection: sqlite3.Connection, run_id: str, attempt: sqlite3.Row | None
+) -> None:
+    """Copy the paces in the Run's snapshot to the Attempt it belongs to, before a
+    Resume clears the snapshot, so the next Attempt starts from them."""
+    if attempt is None:
+        return
+    row = connection.execute("SELECT progress_json FROM runs WHERE run_id = ?", (run_id,)).fetchone()
+    if row is None or not row[0]:
+        return
+    try:
+        snapshot = RunProgress.model_validate_json(row[0])
+    except ValidationError:
+        return
+    if snapshot.attempt_number != attempt["attempt_number"] or not snapshot.call_paces:
+        return
+    connection.execute(
+        "UPDATE run_attempts SET call_paces_json = ? WHERE attempt_id = ?",
+        (_PACE_LIST.dump_json(snapshot.call_paces).decode(), attempt["attempt_id"]),
+    )
+
+
+def earlier_attempt_paces(
+    connection: sqlite3.Connection, run_id: str, attempt_number: int
+) -> dict[str, CallPace]:
+    """Paces the Run's Attempts before `attempt_number` measured, summed by kind."""
+    pace_lists = []
+    for row in connection.execute(
+        "SELECT call_paces_json FROM run_attempts "
+        "WHERE run_id = ? AND attempt_number < ? AND call_paces_json IS NOT NULL",
+        (run_id, attempt_number),
+    ):
+        try:
+            pace_lists.append(_PACE_LIST.validate_json(row[0]))
+        except ValidationError:
+            continue
+    return merge_paces(pace_lists)
 
 
 def claims_per_call(paces: Mapping[str, CallPace]) -> float | None:

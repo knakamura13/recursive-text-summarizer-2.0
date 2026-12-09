@@ -47,6 +47,7 @@ from summarizer_web.services import openrouter_service
 from summarizer_web.services.progress_service import (
     ACTIVE_RUN_STATES,
     earlier_attempts_seconds,
+    keep_attempt_paces,
     now_iso,
     read_progress,
 )
@@ -470,6 +471,7 @@ def resume_run(run_id: str) -> RunResponse:
         if active is not None:
             raise _run_active_error(active)
         attempt = latest_attempt(connection, run_id)
+        keep_attempt_paces(connection, run_id, attempt)
         number = (attempt["attempt_number"] if attempt is not None else 0) + 1
         connection.execute(
             "INSERT INTO run_attempts (attempt_id, run_id, attempt_number, state) VALUES (?, ?, ?, 'queued')",
