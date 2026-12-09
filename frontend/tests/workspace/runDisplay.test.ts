@@ -117,10 +117,16 @@ describe('reaskNote', () => {
 
 describe('evidenceLabel', () => {
 	it('names passages the way a reader would, with pages when known', () => {
-		expect(evidenceLabel('S000012', 40, 41)).toBe('Passage 12 · pp. 40–41');
-		expect(evidenceLabel('S000003', null, null)).toBe('Passage 3');
-		expect(evidenceLabel('D000001', null, null)).toBe('Whole document');
-		expect(evidenceLabel('custom-id', 2, 2)).toBe('custom-id · p. 2');
+		expect(evidenceLabel('S000012', 40, 41)).toBe('Segment 12, pp. 40–41');
+		expect(evidenceLabel('S000003', null, null)).toBe('Segment 3');
+		expect(evidenceLabel('D000001', null, null)).toBe('Whole Document');
+		expect(evidenceLabel('custom-id', 2, 2)).toBe('custom-id, p. 2');
+	});
+
+	it("prefers the server's segment label, which names a verification passage by its leaf segment", () => {
+		expect(evidenceLabel('S000003', null, null, 'Segment 2')).toBe('Segment 2');
+		expect(evidenceLabel('S000003', 4, 4, 'Segment 2')).toBe('Segment 2, p. 4');
+		expect(evidenceLabel('S000003', null, null, null)).toBe('Segment 3');
 	});
 });
 

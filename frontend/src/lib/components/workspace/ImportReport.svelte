@@ -26,7 +26,11 @@
 			report.page_count !== null ? `${formatCount(report.page_count)} pages` : null,
 			report.ocr_pages.length > 0 ? `${formatCount(report.ocr_pages.length)} OCR'd` : null,
 			report.blank_pages.length > 0 ? `${formatCount(report.blank_pages.length)} blank` : null,
-			`${formatCount(report.word_count)} words`,
+			// Characters, as the Library and the Document header count them.
+			`${formatCount(report.char_count)} characters`,
+			report.heading_count > 0
+				? `${formatCount(report.heading_count)} ${report.heading_count === 1 ? 'heading' : 'headings'}`
+				: null,
 			report.notices.length > 0 ? `${report.notices.length} ${report.notices.length === 1 ? 'notice' : 'notices'}` : null
 		]
 			.filter(Boolean)
@@ -63,6 +67,7 @@
 			{/if}
 			<div><dt>Characters</dt><dd>{formatCount(report.char_count)}</dd></div>
 			<div><dt>Words</dt><dd>{formatCount(report.word_count)}</dd></div>
+			<div><dt>Headings found</dt><dd>{formatCount(report.heading_count)}</dd></div>
 			{#if report.duration_seconds !== null}
 				<div><dt>Import time</dt><dd>{formatDuration(report.duration_seconds)}</dd></div>
 			{/if}

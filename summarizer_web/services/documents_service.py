@@ -350,7 +350,7 @@ def _file_too_large() -> ApiError:
     return ApiError(
         413,
         "file_too_large",
-        f"The file is larger than the {MAX_UPLOAD_BYTES // _MIB} MiB upload limit.",
+        f"The file is larger than the {MAX_UPLOAD_BYTES // _MIB} MB upload limit.",
         details={"limit_bytes": MAX_UPLOAD_BYTES},
     )
 
@@ -596,7 +596,7 @@ def create_pasted_document(payload: PasteTextRequest) -> DocumentCreatedResponse
         raise ApiError(
             413,
             "text_too_large",
-            f"Pasted text is limited to {MAX_PASTE_BYTES // _MIB} MiB.",
+            f"Pasted text is limited to {MAX_PASTE_BYTES // _MIB} MB.",
             details={"limit_bytes": MAX_PASTE_BYTES},
         )
     extraction = Extraction("txt", text=encoded.decode("utf-8"), encoding="utf-8")

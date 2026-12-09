@@ -16,6 +16,8 @@ from tests.support.web_views import (
     paged_text,
     sectioned_publication,
     seed_document,
+    seed_event,
+    seed_node,
     seed_run,
     web_client,
 )
@@ -224,5 +226,113 @@ def test_md_export_names_passages_readably_when_the_document_has_no_pages(client
     response = client.get("/api/v1/runs/run-1/export/md")
 
     footnotes = [line for line in response.text.splitlines() if line.startswith("[^")]
-    assert footnotes[0] == "[^1]: Passage 1: “spans 200 feet across the river”"
+    assert footnotes[0] == "[^1]: Segment 1: “spans 200 feet across the river”"
     assert "S000001" not in response.text
+
+
+def test_md_export_quotes_whole_document_evidence_without_a_location(client: TestClient) -> None:
+    text = " ".join(PAGES)
+    document = seed_document(title="Bridge Report", text=text, page_map=None)
+    deck = document.offset("spans 200 feet across the river")
+    audit = {
+        "schema_version": "audit/2",
+        "source_segments": [audit_segment("D000001", 0, 0, len(text), document.source_sha256)],
+        "citations": [{"segment_id": "D000001", "source_id": document.source_sha256, "order": 0}],
+        "warnings": [],
+        "verification": {"enabled": True, "failed": False, "passes": []},
+        "publication": {
+            "kind": "editorial",
+            "sentences": [
+                {
+                    "index": 0,
+                    "paragraph": 0,
+                    "text": "The deck spans 200 feet.",
+                    "verdict": "supported",
+                    "evidence": [
+                        {"segment_id": "D000001", "quote": "spans 200 feet across the river", "start": deck[0], "end": deck[1]},
+                        {"segment_id": "D000001", "quote": None, "start": None, "end": None},
+                    ],
+                }
+            ],
+            "removed_sentences": [],
+        },
+    }
+    seed_run(document, summary="The deck spans 200 feet.\n\nSources: D000001", audit=audit)
+
+    response = client.get("/api/v1/runs/run-1/export/md")
+
+    footnotes = [line for line in response.text.splitlines() if line.startswith("[^")]
+    assert footnotes == ["[^1]: “spans 200 feet across the river”", "[^2]: Whole Document"]
+
+
+def _seed_split_passage_run() -> None:
+    """A Run whose only sentence cites S000003, a verification passage inside leaf S000002."""
+    text = " ".join(PAGES)
+    document = seed_document(title="Bridge Report", text=text, page_map=None)
+    split = document.offset("Cracks appeared")[0]
+    pier = document.offset("north pier")
+    sha = document.source_sha256
+    passage = {**audit_segment("S000003", 2, pier[0], pier[1], sha), "parent_segment_id": "S000002"}
+    evidence = {"segment_id": "S000003", "quote": "north pier", "start": pier[0], "end": pier[1]}
+    audit = {
+        "schema_version": "audit/2",
+        "source_segments": [
+            audit_segment("S000001", 0, 0, split, sha),
+            audit_segment("S000002", 1, split, len(text), sha),
+            passage,
+        ],
+        "citations": [{"segment_id": "S000002", "source_id": sha, "order": 1}],
+        "warnings": [],
+        "verification": {"enabled": True, "failed": False, "passes": []},
+        "publication": {
+            "kind": "editorial",
+            "sentences": [
+                {"index": 0, "paragraph": 0, "text": "The pier cracked.", "verdict": "supported", "evidence": [evidence]}
+            ],
+            "removed_sentences": [],
+        },
+    }
+    seed_run(document, summary="The pier cracked.\n\nSources: S000002", audit=audit)
+    seed_node(
+        "run-1",
+        "L0N0002",
+        level=0,
+        order=1,
+        label="Segment 2",
+        kind="leaf",
+        state="completed",
+        covered=("S000002",),
+        child_ids=(),
+        updated_event_id=seed_event("run-1"),
+        summary={
+            "summary": "The pier cracked.",
+            "content_units": [],
+            "entities": [],
+            "qualifications": [],
+            "contradictions": [],
+            "quotations": [{"segment_id": "S000003", "quote": "north pier"}],
+            "provenance": ["S000002"],
+            "level": 0,
+        },
+    )
+
+
+def test_md_export_names_a_verification_passage_by_its_leaf_segment(client: TestClient) -> None:
+    _seed_split_passage_run()
+
+    response = client.get("/api/v1/runs/run-1/export/md")
+
+    footnotes = [line for line in response.text.splitlines() if line.startswith("[^")]
+    assert footnotes == ["[^1]: Segment 2: “north pier”"]
+
+
+def test_api_labels_a_verification_passage_with_its_leaf_segment(client: TestClient) -> None:
+    _seed_split_passage_run()
+
+    summary = client.get("/api/v1/runs/run-1/summary").json()
+    node = client.get("/api/v1/runs/run-1/nodes/L0N0002").json()
+
+    [evidence] = summary["sentences"][0]["evidence"]
+    assert (evidence["segment_id"], evidence["segment_label"]) == ("S000003", "Segment 2")
+    assert [citation["segment_label"] for citation in summary["citations"]] == ["Segment 2"]
+    assert [item["segment_label"] for item in node["quotations"]] == ["Segment 2"]

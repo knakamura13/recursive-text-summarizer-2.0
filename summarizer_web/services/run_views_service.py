@@ -33,7 +33,7 @@ import json
 import re
 import sqlite3
 from bisect import bisect_left, bisect_right
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from functools import cached_property, lru_cache
 from typing import Any, Literal
@@ -93,7 +93,7 @@ _NOTICE_TEXT: dict[str, tuple[Literal["info", "warning", "error"], str]] = {
     "sections_outline_not_extracted": (
         "info",
         "This document has no headings, so it was summarized without preserving sections. "
-        "It was imported before headings were recorded; importing it again may find them.",
+        "It was imported before headings were recorded, so importing it again may find them.",
     ),
     "token_counts_estimated": (
         "info",
@@ -103,12 +103,12 @@ _NOTICE_TEXT: dict[str, tuple[Literal["info", "warning", "error"], str]] = {
     ),
     "verified_sentence_subset": (
         "warning",
-        "Some sentences of the written draft could not be verified and were removed; "
-        "the remaining sentences passed verification.",
+        "Some sentences of the written draft were unsupported or left unchecked, and were "
+        "removed. The remaining sentences passed verification.",
     ),
     "verified_content_unit_fallback": (
         "warning",
-        "The written draft could not be verified, so this summary was assembled from "
+        "The written draft did not pass verification, so this summary was assembled from "
         "individually verified content units.",
     ),
     "editorial_draft_over_allowance": (
@@ -138,7 +138,8 @@ _NOTICE_TEXT: dict[str, tuple[Literal["info", "warning", "error"], str]] = {
     "conflicting_evidence": ("warning", "The verifier found conflicting evidence for some claims."),
     "evidence_overlap_below_floor": (
         "info",
-        "Some sentences were removed because their quotes left part of them unstated.",
+        "Some sentences were removed because the quoted source passages supported only "
+        "part of what they said.",
     ),
     "inconsistent_meaningfulness": (
         "info",
@@ -207,7 +208,7 @@ _NOTICE_TEXT: dict[str, tuple[Literal["info", "warning", "error"], str]] = {
     ),
     "verification_incomplete": (
         "warning",
-        "Verification left some sentences unchecked; only checked, supported "
+        "Verification left some sentences unchecked. Only checked, supported "
         "sentences can be published.",
     ),
 }
@@ -367,6 +368,32 @@ class _RunContext:
         """
         return self._stored_index.get(segment_id) or self._audit_index.get(segment_id)
 
+    @cached_property
+    def _audit_parents(self) -> dict[str, str]:
+        """Verification passage id -> the leaf segment it lies in (audit.json `parent_segment_id`)."""
+        entries = self.audit.get("source_segments") if self.audit else None
+        return {
+            entry["segment_id"]: entry["parent_segment_id"]
+            for entry in (entries if isinstance(entries, list) else ())
+            if isinstance(entry, dict)
+            and isinstance(entry.get("segment_id"), str)
+            and isinstance(entry.get("parent_segment_id"), str)
+        }
+
+    def segment_name(self, segment_id: str) -> str:
+        """A segment's name as the tree labels it, such as Segment 3.
+
+        A verification passage takes its leaf segment's name, and the direct
+        strategy's only segment is the Whole Document.
+        """
+        if _is_whole_document(segment_id):
+            return "Whole Document"
+        leaf_id = self._audit_parents.get(segment_id, segment_id)
+        leaf = self.segment(leaf_id)
+        if leaf is not None:
+            return f"Segment {leaf.order + 1}"
+        return _passage_name(leaf_id)
+
     def pipeline_segments(self) -> list[_Segment]:
         """The Run's leaf segments; legacy Runs fall back to the audit's tree coverage."""
         if self._stored_segments:
@@ -413,12 +440,15 @@ class _RunContext:
         elif quote is not None and segment is not None and self.text is not None:
             located = _find_quote(self.text, quote, segment)
         if located is None and segment is None:
-            return EvidenceRef(segment_id=segment_id, quote=quote)
+            return EvidenceRef(
+                segment_id=segment_id, segment_label=self.segment_name(segment_id), quote=quote
+            )
         found = located is not None
         begin, finish = located if located is not None else (segment.core_start, segment.core_end)
         page_start, page_end = self.page_span(begin, finish)
         return EvidenceRef(
             segment_id=segment_id,
+            segment_label=self.segment_name(segment_id),
             quote=quote,
             quote_found=found,
             start=begin,
@@ -569,6 +599,7 @@ def _run_section(context: _RunContext, record: dict[str, Any]) -> RunSection:
             SummaryCitation(
                 citation_id=str(len(citations) + 1),
                 segment_id=segment_id,
+                segment_label=context.segment_name(segment_id),
                 start=segment.core_start if segment else None,
                 end=segment.core_end if segment else None,
                 page_start=item["page_start"] if type(item.get("page_start")) is int else None,
@@ -644,7 +675,7 @@ def export_summary(run_id: str, export_format: ExportFormat) -> SummaryExport:
     if export_format == "txt":
         content = (context.run_dir / "summary.txt").read_bytes()
         return SummaryExport(content, "text/plain; charset=utf-8", f"{title}-summary.txt")
-    markdown = _markdown(context.run["document_title"] or "Summary", summary)
+    markdown = _markdown(context.run["document_title"] or "Summary", summary, context.segment_name)
     return SummaryExport(
         markdown.encode("utf-8"), "text/markdown; charset=utf-8", f"{title}-summary.md"
     )
@@ -898,6 +929,7 @@ def _citations(context: _RunContext, raw_summary: str) -> list[SummaryCitation]:
             SummaryCitation(
                 citation_id=str(len(citations) + 1),
                 segment_id=segment_id,
+                segment_label=context.segment_name(segment_id),
                 start=segment.core_start if segment else None,
                 end=segment.core_end if segment else None,
                 page_start=page_start,
@@ -949,7 +981,7 @@ def _legacy_verification_state(context: _RunContext) -> str:
     return "completed" if context.config.verify is not False else "not_run"
 
 
-def _markdown(title: str, summary: FinalSummaryResponse) -> str:
+def _markdown(title: str, summary: FinalSummaryResponse, name: Callable[[str], str]) -> str:
     footnotes: dict[tuple[object, ...], tuple[int, str]] = {}
     blocks: list[str] = []
     for block in _reading_order(summary):
@@ -963,7 +995,7 @@ def _markdown(title: str, summary: FinalSummaryResponse) -> str:
             for evidence in sentence.evidence:
                 key = (evidence.segment_id, evidence.start, evidence.end, evidence.quote)
                 if key not in footnotes:
-                    footnotes[key] = (len(footnotes) + 1, _footnote_text(evidence))
+                    footnotes[key] = (len(footnotes) + 1, _footnote_text(evidence, name))
                 markers.append(f"[^{footnotes[key][0]}]")
             parts.append(" ".join(sentence.text.split()) + "".join(markers))
         blocks.append(" ".join(parts))
@@ -975,7 +1007,7 @@ def _markdown(title: str, summary: FinalSummaryResponse) -> str:
     elif summary.citations:
         lines.extend(["", "Sources:", ""])
         lines.extend(
-            f"- {_location(citation.segment_id, citation.page_start, citation.page_end)}"
+            f"- {_location(citation.segment_id, citation.page_start, citation.page_end, name)}"
             for citation in summary.citations
         )
     return "\n".join(lines) + "\n"
@@ -1004,27 +1036,37 @@ def _reading_order(
         yield from headings
 
 
-def _footnote_text(evidence: EvidenceRef) -> str:
-    location = _location(evidence.segment_id, evidence.page_start, evidence.page_end)
+def _footnote_text(evidence: EvidenceRef, name: Callable[[str], str]) -> str:
+    location = _location(evidence.segment_id, evidence.page_start, evidence.page_end, name)
     if not evidence.quote:
         return location
-    return f"{location}: “{' '.join(evidence.quote.split())}”"
+    quote = f"“{' '.join(evidence.quote.split())}”"
+    # A Document without pages summarized in one segment has no location worth naming.
+    if evidence.page_start is None and _is_whole_document(evidence.segment_id):
+        return quote
+    return f"{location}: {quote}"
 
 
-def _location(segment_id: str, page_start: int | None, page_end: int | None) -> str:
+def _location(
+    segment_id: str, page_start: int | None, page_end: int | None, name: Callable[[str], str]
+) -> str:
     if page_start is None:
-        return _passage_name(segment_id)
+        return name(segment_id)
     if page_end is None or page_end == page_start:
         return f"p. {page_start}"
     return f"pp. {page_start}–{page_end}"
 
 
 def _passage_name(segment_id: str) -> str:
-    """S000012 reads as Passage 12; the direct strategy's D000001 as Whole document."""
+    """Fallback name for an id the Run does not know: S000012 reads as Segment 12."""
     match = re.fullmatch(r"([DS])0*(\d+)", segment_id)
     if match is None:
         return segment_id
-    return "Whole document" if match.group(1) == "D" else f"Passage {match.group(2)}"
+    return "Whole Document" if match.group(1) == "D" else f"Segment {match.group(2)}"
+
+
+def _is_whole_document(segment_id: str) -> bool:
+    return re.fullmatch(r"D\d+", segment_id) is not None
 
 
 def _filename_title(title: str | None) -> str:
@@ -1045,11 +1087,20 @@ def _find_quote(text: str, quote: str, segment: _Segment) -> tuple[int, int] | N
 
 
 def _evidence_list(context: _RunContext, items: object) -> list[EvidenceRef]:
-    return [
-        context.evidence(item["segment_id"], item.get("quote"))
-        for item in _dicts(items)
-        if isinstance(item.get("segment_id"), str)
-    ]
+    """Each distinct (segment, quote) once, in first-seen order.
+
+    A model can repeat one quotation several times in a node's record; the
+    detail lists it once.
+    """
+    unique: dict[tuple[str, str | None], object] = {}
+    for item in _dicts(items):
+        segment_id = item.get("segment_id")
+        if not isinstance(segment_id, str):
+            continue
+        quote = item.get("quote")
+        key = (segment_id, quote.strip() or None if isinstance(quote, str) else None)
+        unique.setdefault(key, quote)
+    return [context.evidence(segment_id, quote) for (segment_id, _), quote in unique.items()]
 
 
 @lru_cache(maxsize=8)

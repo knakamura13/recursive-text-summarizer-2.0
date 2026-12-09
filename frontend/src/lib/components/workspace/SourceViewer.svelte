@@ -70,7 +70,7 @@
 				index,
 				height: current.height(index),
 				pieces: chunk
-					? chunkPieces(chunk, { highlight: focus?.range ?? null, pages, anchor: jump?.offset ?? null })
+					? chunkPieces(chunk, { highlight: focus?.ranges ?? focus?.range ?? null, pages, anchor: jump?.offset ?? null })
 					: null,
 				error: failures.get(index) ?? null
 			});
@@ -264,6 +264,14 @@
 		untrack(afterRender);
 	});
 
+	const pageIndex = $derived(position?.page ? pages.findIndex((item) => item.page === position.page?.page) : -1);
+
+	/** Scroll to the start of the page `step` pages before or after the one at the top. */
+	function stepPage(step: -1 | 1) {
+		const target = pages[pageIndex + step];
+		if (target) jumpTo(target.start, 'top');
+	}
+
 	function onPageSubmit(event: SubmitEvent) {
 		event.preventDefault();
 		if (pageInput === null) return;
@@ -279,6 +287,24 @@
 			<p class="position">
 				{#if position.page && lastPage !== null}{`p. ${position.page.page} of ${lastPage} · `}{/if}{position.percent}%{#if total}<span class="length">{` of ${formatCount(total)} characters`}</span>{/if}
 			</p>
+		{/if}
+		{#if pages.length > 1}
+			<div class="page-step">
+				<button
+					type="button"
+					class="button small ghost"
+					title="Go to the previous page"
+					disabled={pageIndex <= 0}
+					onclick={() => stepPage(-1)}>Previous page</button
+				>
+				<button
+					type="button"
+					class="button small ghost"
+					title="Go to the next page"
+					disabled={pageIndex < 0 || pageIndex >= pages.length - 1}
+					onclick={() => stepPage(1)}>Next page</button
+				>
+			</div>
 		{/if}
 		{#if pages.length > 0}
 			<form class="page-jump" onsubmit={onPageSubmit}>
@@ -366,6 +392,12 @@
 		margin: 0;
 		color: var(--color-text-muted);
 		font-variant-numeric: tabular-nums;
+	}
+
+	.page-step {
+		display: flex;
+		align-items: center;
+		gap: var(--space-1);
 	}
 
 	.page-jump {

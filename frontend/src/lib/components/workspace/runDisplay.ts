@@ -139,16 +139,25 @@ export function describeConfig(config: RunConfig): string {
 	return parts.join(' · ');
 }
 
-/** "Segment 3 · pp. 4–5" style label for an evidence reference. */
-/** "Passage 12" for S000012, "Whole document" for the direct strategy's D000001. */
+/** "Segment 12" for S000012, "Whole Document" for the Direct strategy's D000001, as the server names them. */
 export function segmentName(segmentId: string): string {
 	const match = /^([DS])0*(\d+)$/.exec(segmentId);
 	if (!match) return segmentId;
-	return match[1] === 'D' ? 'Whole document' : `Passage ${match[2]}`;
+	return match[1] === 'D' ? 'Whole Document' : `Segment ${match[2]}`;
 }
 
-export function evidenceLabel(segmentId: string, pageStart: number | null, pageEnd: number | null): string {
+/**
+ * "Segment 3, pp. 4–5" style label for an evidence reference. `segmentLabel` is the server's
+ * name for the segment, which resolves verification passages to their leaf segment; the id is
+ * only a fallback for data from older servers.
+ */
+export function evidenceLabel(
+	segmentId: string,
+	pageStart: number | null,
+	pageEnd: number | null,
+	segmentLabel?: string | null
+): string {
 	const pages = formatPages(pageStart, pageEnd);
-	const name = segmentName(segmentId);
-	return pages ? `${name} · ${pages}` : name;
+	const name = segmentLabel || segmentName(segmentId);
+	return pages ? `${name}, ${pages}` : name;
 }

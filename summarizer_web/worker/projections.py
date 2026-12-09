@@ -111,7 +111,7 @@ def node_label(
 ) -> str:
     if kind == "leaf":
         if is_direct(covered_segment_ids):
-            return "Whole document"
+            return "Whole Document"
         return f"Segment {order + 1}{pages_suffix(pages)}"
     return f"Level {level} · Group {order + 1}{pages_suffix(pages)}"
 

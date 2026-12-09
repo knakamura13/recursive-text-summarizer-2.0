@@ -15,6 +15,7 @@
 		danger = false,
 		onconfirm,
 		oncancel,
+		fallbackFocus,
 		children
 	}: {
 		open?: boolean;
@@ -25,6 +26,8 @@
 		danger?: boolean;
 		onconfirm: () => void | Promise<void>;
 		oncancel?: () => void;
+		/** Where focus goes after closing when the element that opened the dialog is gone. */
+		fallbackFocus?: () => HTMLElement | null | undefined;
 		/** Extra content below the message. */
 		children?: Snippet;
 	} = $props();
@@ -55,7 +58,7 @@
 	}
 </script>
 
-<Dialog bind:open {title} size="sm" dismissible={!busy} onclose={() => oncancel?.()}>
+<Dialog bind:open {title} size="sm" dismissible={!busy} {fallbackFocus} onclose={() => oncancel?.()}>
 	<p>{message}</p>
 	{@render children?.()}
 	{#if error}
