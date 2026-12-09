@@ -15,11 +15,18 @@ async function styleOf(locator: Locator) {
 	});
 }
 
-/** Hold the mouse down on a control and read its style while pressed. */
+/**
+ * Hold the mouse down on a control and read its style while pressed.
+ * Chromium applies :hover and :active on the frame after the mouse event, so
+ * each read waits for the color to leave the previous state first.
+ */
 async function pressedStyleOf(page: Page, locator: Locator) {
+	const resting = await styleOf(locator);
 	await locator.hover();
+	await expect.poll(async () => (await styleOf(locator)).background).not.toBe(resting.background);
 	const hovered = await styleOf(locator);
 	await page.mouse.down();
+	await expect.poll(async () => (await styleOf(locator)).background).not.toBe(hovered.background);
 	const pressed = await styleOf(locator);
 	await page.mouse.up();
 	return { hovered, pressed };
@@ -48,7 +55,7 @@ test('checkboxes, their labels and selects show a pointer, and disabled controls
 	await MockApi.install(page);
 	await page.goto('/settings');
 
-	const checkbox = page.getByRole('checkbox', { name: /Verify every summary sentence/ });
+	const checkbox = page.getByRole('checkbox', { name: /Verify summary sentences/ });
 	await expect(checkbox).toBeVisible();
 	expect((await styleOf(checkbox)).cursor).toBe('pointer');
 	const label = page.locator('label', { has: checkbox });
