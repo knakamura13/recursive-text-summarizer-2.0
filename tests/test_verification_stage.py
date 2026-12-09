@@ -17,9 +17,13 @@ from summarizer.verification import (
     _redact_finding,
     build_decomposition_request,
     build_source_lexical_index,
+    carry_forward_supported_spans,
+    cited_source_sentences,
     evidence_overlap_too_low,
+    opens_with_reference,
     reduce_batch_findings,
     split_draft_spans,
+    unstated_text,
     verify_draft_once,
 )
 
@@ -761,3 +765,157 @@ def test_a_cut_off_decomposition_answer_is_asked_again_in_smaller_groups() -> No
     assert retries and all(len(group) < 3 for group in retries)
     assert not result.failed
     assert len(result.claims) == 3
+
+
+# Claim verification against a cited passage (#219). Synthetic fixtures only.
+_SURVEY_SOURCE = (
+    "Dana Okafor, a hydrologist at the Kestrel Institute, said the reservoir rose "
+    "12 feet in March."
+)
+
+
+def _short_quote_verdicts(sentence: str, quotes: list[str]) -> list[ClaimVerdict]:
+    """Verify `sentence` against `_SURVEY_SOURCE`, the verifier citing only `quotes`."""
+    evidence = [{"segment_id": "S000001", "exact_quote": quote} for quote in quotes]
+    provider = Provider(
+        [
+            '{"spans":[{"span_id":"V01S000001","anchors":[]}]}',
+            json.dumps(
+                {"findings": [{"claim_id": "V01C000001", "verdict": "supported", "evidence": evidence}]}
+            ),
+        ]
+    )
+    result = verify_draft_once(
+        sentence,
+        source_id="a" * 64,
+        source_index=build_source_lexical_index(
+            provenance_ids=("S000001",), source={"S000001": _SURVEY_SOURCE}
+        ),
+        runtime=runtime(provider),
+        config=VerificationConfig(enabled=True),
+        pass_index=1,
+    )
+    _short_quote_verdicts.last = result  # type: ignore[attr-defined]
+    return [assessment.verdict for assessment in result.assessments]
+
+
+def test_a_sentence_whose_facts_are_verbatim_in_its_cited_passage_passes_on_short_quotes() -> None:
+    # The verifier quotes two short pieces; the rest of the sentence is in the
+    # same source sentence, so the overlap floor does not remove it.
+    assert _short_quote_verdicts(
+        _SURVEY_SOURCE, ["Dana Okafor", "the reservoir rose 12 feet"]
+    ) == [ClaimVerdict.SUPPORTED]
+
+
+def test_a_sentence_with_a_fact_absent_from_the_source_is_still_removed() -> None:
+    sentence = _SURVEY_SOURCE.removesuffix(".") + " after the northern dam failed overnight."
+
+    assert _short_quote_verdicts(sentence, [_SURVEY_SOURCE]) == [
+        ClaimVerdict.INSUFFICIENTLY_SUPPORTED
+    ]
+    (assessment,) = _short_quote_verdicts.last.assessments  # type: ignore[attr-defined]
+    assert assessment.downgrades == ("evidence_overlap_below_floor",)
+    assert assessment.unstated_text == "northern dam failed overnight"
+
+
+def test_a_cited_source_sentence_stops_at_a_blank_line() -> None:
+    passage = "By Dana Okafor\n\nThe reservoir rose 12 feet in March. It fell in May."
+
+    assert cited_source_sentences("By Dana", passage) == "By Dana Okafor"
+    assert cited_source_sentences("rose 12 feet", passage) == "The reservoir rose 12 feet in March."
+    assert cited_source_sentences("not in the passage", passage) == "not in the passage"
+
+
+def test_unstated_text_names_the_longest_unquoted_stretch_as_written() -> None:
+    assert unstated_text(
+        "The harbour opened in May, after storms flooded the northern villages.",
+        ["The harbour opened in May."],
+    ) == "storms flooded the northern villages"
+    assert unstated_text("The harbour opened.", ["The harbour opened in May."]) is None
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ("She said the reservoir rose.", True),
+        ('"They left," the report said.', True),
+        ("This rise was the largest.", True),
+        ("Its level fell.", True),
+        ("Shepherds moved the flock.", False),
+        ("Dana Okafor said the reservoir rose.", False),
+        ("Item counts rose.", False),
+    ],
+)
+def test_a_sentence_that_opens_with_a_reference_word_is_recognized(text: str, expected: bool) -> None:
+    assert opens_with_reference(text) is expected
+
+
+def _survey_pass(pass_index: int, verdicts: tuple[str, str]) -> object:
+    """One pass over an unchanged sentence with an anchor claim and its fallback claim."""
+    prefix = f"V{pass_index:02d}"
+    quote = '{"segment_id":"S000001","exact_quote":"The survey ended in May."}'
+
+    def finding(number: int, verdict: str) -> str:
+        evidence = f"[{quote}]" if verdict in {"supported", "contradicted"} else "[]"
+        return f'{{"claim_id":"{prefix}C00000{number}","verdict":"{verdict}","evidence":{evidence}}}'
+
+    provider = Provider(
+        [
+            f'{{"spans":[{{"span_id":"{prefix}S000001","anchors":["The survey ended"]}}]}}',
+            '{"findings":[' + ",".join(finding(n, v) for n, v in enumerate(verdicts, 1)) + "]}",
+        ]
+    )
+    return verify_draft_once(
+        "The survey ended in May.",
+        source_id="a" * 64,
+        source_index=build_source_lexical_index(
+            provenance_ids=("S000001",), source={"S000001": "The survey ended in May."}
+        ),
+        runtime=runtime(provider),
+        config=VerificationConfig(enabled=True),
+        pass_index=pass_index,
+    )
+
+
+@pytest.mark.parametrize(
+    ("recheck", "kept"),
+    [
+        (("insufficiently_supported", "supported"), True),
+        (("insufficiently_supported", "insufficiently_supported"), True),
+        (("insufficiently_supported", "contradicted"), False),
+    ],
+)
+def test_an_unchanged_sentence_keeps_earlier_support_unless_the_recheck_finds_a_contradiction(
+    recheck: tuple[str, str], kept: bool
+) -> None:
+    first = _survey_pass(1, ("supported", "supported"))
+    second = _survey_pass(2, recheck)
+
+    carried = carry_forward_supported_spans(first, second)
+
+    verdicts = {assessment.verdict for assessment in carried.assessments}
+    if kept:
+        assert verdicts == {ClaimVerdict.SUPPORTED}
+        assert all(claim.claim_id.startswith("V02C") for claim in carried.claims)
+        assert all(assessment.pass_index == 2 for assessment in carried.assessments)
+        assert "supported_sentence_kept_from_earlier_pass" in carried.diagnostic_codes
+    else:
+        assert carried is second
+
+
+def test_a_cited_sentence_that_refers_back_brings_the_sentence_before_it() -> None:
+    passage = "By Dana Okafor\n\nThe council proposed a levy. Farmers said this could raise prices."
+
+    assert cited_source_sentences("this could raise prices", passage) == (
+        "The council proposed a levy. Farmers said this could raise prices."
+    )
+    # A paragraph break still ends the cited text.
+    assert cited_source_sentences("The council proposed", passage) == "The council proposed a levy."
+
+
+def test_a_present_tense_summary_of_a_past_tense_source_states_the_same_words() -> None:
+    sentence = "Farmers say the council's proposed levy could raise prices."
+    quotes = ["The council proposed a levy. Farmers said this could raise prices."]
+
+    assert unstated_text(sentence, quotes) is None
+    assert evidence_overlap_too_low(sentence, quotes) is False

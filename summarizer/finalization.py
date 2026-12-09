@@ -10,14 +10,20 @@ band's floor and compressing the whole source ends further from the target
 than the root, the root is kept (warning `source_compression_stalled`).
 During verification, a sentence the verifier finds insufficiently supported
 is rewritten once from its retrieved evidence (within `max_repair_passes`)
-and verified again before it can be dropped.
+and verified again before it can be dropped. A sentence the overlap floor
+lowered is rewritten with the words its cited source sentences leave
+unstated, and its removal reason names those words. When the rewritten draft
+is verified again, an unchanged sentence that was fully supported before
+keeps that support unless the new check finds a contradiction.
 
 With verification enabled, exactly one of two verified texts is published:
 
 1. `editorial`: the editorial draft passes verification, repairs included.
 2. `verified_subset`: otherwise the complete sentences the verifier supported
    in the last pass are published and the rest are dropped (warning
-   `verified_sentence_subset`). With `strict_numbers` on, a rejected numbered
+   `verified_sentence_subset`). A supported sentence that opens with a word
+   referring back ("She", "This") is dropped too when the sentence before it
+   was, and recorded as `orphaned_reference`. With `strict_numbers` on, a rejected numbered
    sentence may first be swapped for its source sentence; the swapped draft is
    verified again, and only sentences that pass that check publish.
 
@@ -140,6 +146,7 @@ from summarizer.verification import (
     VerificationRuntime,
     REDACTED_QUOTE_PREFIX,
     build_source_lexical_index,
+    opens_with_reference,
     split_draft_spans,
     verify_and_repair,
     verify_draft_once,
@@ -181,6 +188,8 @@ _REMOVAL_REASONS = {
     ),
 }
 _UNVERIFIED_REASON = "Verification could not check this sentence."
+_UNSTATED_REASON = 'The source sentences cited for this sentence do not state "{words}".'
+_ORPHANED_REASON = "It refers back to a removed sentence."
 _UNFINISHED_REASON = "The draft ended before this sentence did."
 _COMPLETED_DETAIL = {
     "editorial": "Editorial draft verified",
@@ -356,24 +365,54 @@ def _sentence_groups(spans: Sequence[DraftSpan]) -> list[list[DraftSpan]]:
     return groups
 
 
+def _kept_sentence_groups(
+    passed: VerificationPassResult,
+) -> list[tuple[list[DraftSpan], bool]]:
+    """Each sentence of the pass, and whether it publishes.
+
+    A sentence publishes when every claim in every one of its spans was
+    supported, unless the sentence before it is removed and it opens with a
+    word that refers back, such as "She" (#219).
+    """
+    verdicts, claims_by_span = _pass_verdicts(passed)
+    groups: list[tuple[list[DraftSpan], bool]] = []
+    previous_removed = False
+    for group in _sentence_groups(passed.spans):
+        kept = all(
+            _span_supported(span.span_id, claims_by_span, verdicts) for span in group
+        ) and not (previous_removed and opens_with_reference(group[0].text))
+        groups.append((group, kept))
+        previous_removed = not kept
+    return groups
+
+
+def _orphaned_sentences(passed: VerificationPassResult) -> frozenset[str]:
+    """Supported sentences left out because they refer back to a removed one."""
+    verdicts, claims_by_span = _pass_verdicts(passed)
+    return frozenset(
+        span.text.strip()
+        for group, kept in _kept_sentence_groups(passed)
+        if not kept
+        and all(_span_supported(span.span_id, claims_by_span, verdicts) for span in group)
+        for span in group
+    )
+
+
 def _published_layout(
     passed: VerificationPassResult,
 ) -> tuple[str, list[tuple[DraftSpan, int]]] | None:
     """The text of the complete sentences the verifier supported, and where each span sits.
 
-    A sentence publishes only when every claim in every one of its spans was
-    supported. Kept sentences stay in order, and a paragraph break survives
-    wherever the dropped text crossed one.
+    A sentence publishes as `_kept_sentence_groups` decides. Kept sentences
+    stay in order, and a paragraph break survives wherever the dropped text
+    crossed one.
     """
-    verdicts, claims_by_span = _pass_verdicts(passed)
     pieces: list[str] = []
     placed: list[tuple[DraftSpan, int]] = []
     cursor = 0
     paragraph_break = False
-    for group in _sentence_groups(passed.spans):
-        if not all(
-            _span_supported(span.span_id, claims_by_span, verdicts) for span in group
-        ):
+    for group, kept in _kept_sentence_groups(passed):
+        if not kept:
             paragraph_break = paragraph_break or any(
                 _PARAGRAPH_BREAK.search(span.text) for span in group
             )
@@ -1024,9 +1063,16 @@ def _shorten(text: str, limit: int) -> str:
 
 
 def _sentence_failure(
-    claims: Sequence[Claim], verdicts: Mapping[str, ClaimVerdict]
+    claims: Sequence[Claim],
+    verdicts: Mapping[str, ClaimVerdict],
+    assessments: Mapping[str, ClaimAssessment] | None = None,
 ) -> tuple[str, str] | None:
-    """Return the verdict and reason that remove a sentence, or None if it passes."""
+    """Return the verdict and reason that remove a sentence, or None if it passes.
+
+    When the verifier supported the sentence and only the overlap floor
+    lowered it, the reason names the words its cited source sentences leave
+    unstated, not a claim the verifier found supported (#219).
+    """
     failing = [
         (claim, verdicts.get(claim.claim_id))
         for claim in claims
@@ -1050,6 +1096,24 @@ def _sentence_failure(
     )
     whole, part = _REMOVAL_REASONS[worst]
     reason = whole if anchor is None else part.format(anchor=_shorten(anchor, 80))
+    floored = [
+        assessments[claim.claim_id]
+        for claim, verdict in failing
+        if verdict is worst and assessments is not None and claim.claim_id in assessments
+    ]
+    if (
+        worst is ClaimVerdict.INSUFFICIENTLY_SUPPORTED
+        and floored
+        and len(floored) == sum(1 for _, verdict in failing if verdict is worst)
+        and all(
+            "evidence_overlap_below_floor" in assessment.downgrades
+            and assessment.unstated_text
+            for assessment in floored
+        )
+    ):
+        reason = _UNSTATED_REASON.format(
+            words=_shorten(floored[0].unstated_text or "", 80)
+        )
     return worst.value, reason
 
 
@@ -1107,7 +1171,7 @@ class _SentenceLedger:
                 if passed.failed:
                     continue
                 span_claims = claims_by_span.get(span.span_id, ())
-                failure = _sentence_failure(span_claims, verdicts)
+                failure = _sentence_failure(span_claims, verdicts, assessments)
                 if failure is not None:
                     self._failed[text] = (
                         *failure,
@@ -1118,18 +1182,26 @@ class _SentenceLedger:
         return frozenset(self._seen)
 
     def removed(
-        self, published: Collection[str], *, abandoned: Collection[str] = ()
+        self,
+        published: Collection[str],
+        *,
+        abandoned: Collection[str] = (),
+        orphaned: Collection[str] = (),
     ) -> tuple[AuditRemovedSentence, ...]:
         """Sentences left out of `published`, in the order they were first seen.
 
-        A sentence counts once it failed a check, or when it belonged to an
-        abandoned draft; the latest failing verdict wins.
+        A sentence counts once it failed a check, when it belonged to an
+        abandoned draft, or when it was `orphaned`: supported, but left out
+        because it refers back to a removed sentence. The latest failing
+        verdict wins.
         """
         removed: list[AuditRemovedSentence] = []
         for text in self._seen:
             if text in published:
                 continue
             failure = self._failed.get(text)
+            if failure is None and text in orphaned:
+                failure = ("orphaned_reference", _ORPHANED_REASON, ())
             if failure is None:
                 if text not in abandoned:
                     continue
@@ -1454,8 +1526,13 @@ class _VerifiedPublication:
         if self.kind != "verified_subset":
             return _COMPLETED_DETAIL[self.kind]
         unfinished = sum(1 for item in self.removed if item.verdict == "unfinished")
-        count = len(self.removed) - unfinished
+        orphaned = sum(1 for item in self.removed if item.verdict == "orphaned_reference")
+        count = len(self.removed) - unfinished - orphaned
         parts = [f"{count} unsupported sentence{'' if count == 1 else 's'}"] if count else []
+        if orphaned:
+            parts.append(
+                f"{orphaned} sentence{'' if orphaned == 1 else 's'} that referred back to one"
+            )
         if unfinished:
             parts.append("1 unfinished sentence")
         return f"Removed {' and '.join(parts)}"
@@ -1485,6 +1562,7 @@ def _verify_publication(
     already removed from `draft`; it is recorded as removed.
     """
     ledger = _SentenceLedger()
+    orphaned: frozenset[str] = frozenset()
     progress.phase("Checking the editorial draft")
     result = verify_and_repair(
         draft,
@@ -1525,6 +1603,8 @@ def _verify_publication(
         if subset is None and not swapped_draft_checked:
             subset = _subset_from_first_pass(result)
         if subset is not None:
+            if result.pass_results and not result.pass_results[-1].failed:
+                orphaned = _orphaned_sentences(result.pass_results[-1])
             result = subset
             if "verified_sentence_subset" in subset.warning_codes:
                 kind = "verified_subset"
@@ -1536,7 +1616,7 @@ def _verify_publication(
         if not result.failed and result.pass_results
         else frozenset()
     )
-    removed = ledger.removed(published)
+    removed = ledger.removed(published, orphaned=orphaned)
     if unfinished is not None and not result.failed:
         removed = (
             *removed,
