@@ -315,6 +315,37 @@ def plan_section_requests(
         )
 
 
+def _verifier_endpoints(runtime: VerificationRuntime, app: AppConfig) -> tuple[str, str, str]:
+    """The verifier's Ollama host, llama-server host and OpenRouter pin.
+
+    A runtime that names its own endpoint keeps it. One that names none, on
+    the main run's provider, shares the main run's, as the default verifier
+    (the main model itself) does. Every other value is empty, as a cache key
+    for that provider requires. A local verifier must have a host, since its
+    cache keys name the server that answered.
+    """
+    provider = runtime.provider_identity
+
+    def endpoint(own: str, main: str, owner: str, *, required: bool) -> str:
+        if provider != owner:
+            return ""
+        value = own or (main if app.provider == owner else "")
+        if required and not value:
+            raise ValueError(
+                f"the {owner} verifier must name its host when the run's provider is "
+                f"{app.provider}"
+            )
+        return value
+
+    return (
+        endpoint(runtime.ollama_host, app.ollama_host, "ollama", required=True),
+        endpoint(runtime.llamacpp_host, app.llamacpp_host, "llamacpp", required=True),
+        endpoint(
+            runtime.openrouter_upstream, app.openrouter_upstream, "openrouter", required=False
+        ),
+    )
+
+
 def _app_audit_configuration(app: AppConfig) -> dict[str, object]:
     """Audit-visible app settings; the pinned upstream appears only when set."""
     values = asdict(app)
@@ -431,6 +462,9 @@ def run_pipeline(
                 "context_window_tokens": runtime.context_window_tokens,
                 "timeout_seconds": runtime.timeout_seconds,
             }
+            upstream = _verifier_endpoints(runtime, app)[2]
+            if upstream:
+                verification_runtime_descriptor["openrouter_upstream"] = upstream
     descriptor_fields: dict[str, object] = {
         "app": {
             "provider": app.provider,
@@ -760,22 +794,17 @@ def _run_pipeline(
     verification_coordinator = None
     if config.verification.enabled and coordinator is not None:
         assert verifier_runtime is not None
+        ollama_host, llamacpp_host, openrouter_upstream = _verifier_endpoints(
+            verifier_runtime, app
+        )
         verification_coordinator = CacheCoordinator(
             store=coordinator.store,
             source_id=coordinator.source_id,
             provider=verifier_runtime.provider_identity,
             model=verifier_runtime.model,
-            ollama_host=coordinator.ollama_host,
-            openrouter_upstream=(
-                coordinator.openrouter_upstream
-                if verifier_runtime.provider_identity == "openrouter"
-                else ""
-            ),
-            llamacpp_host=(
-                coordinator.llamacpp_host
-                if verifier_runtime.provider_identity == "llamacpp"
-                else ""
-            ),
+            ollama_host=ollama_host,
+            openrouter_upstream=openrouter_upstream,
+            llamacpp_host=llamacpp_host,
             counter_identity=verifier_runtime.counter.identity,
             counter_exact=verifier_runtime.counter.exact,
             context_window_tokens=verifier_runtime.context_window_tokens,

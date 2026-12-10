@@ -839,6 +839,11 @@ def test_main_hands_the_pipeline_a_separate_verifier_runtime(
     assert runtime.context_window_tokens == 40_000
     assert runtime.timeout_seconds == 42
     assert runtime.counter.identity == "test:characters"
+    assert (runtime.ollama_host, runtime.llamacpp_host, runtime.openrouter_upstream) == (
+        "http://v:1",
+        "",
+        "",
+    )
     assert isinstance(runtime.provider, cli.RetryingProvider)
     assert verifier_provider.context_calls == [("judge", None, 42)]
     assert configs[0].verification.enabled is True  # type: ignore[attr-defined]

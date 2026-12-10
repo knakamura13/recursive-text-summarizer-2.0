@@ -665,6 +665,9 @@ def main(
                     timeout_seconds=config.app.timeout_seconds,
                     context_window_tokens=window,
                     provider_identity=config.verifier.app.provider,
+                    ollama_host=config.verifier.app.ollama_host,
+                    llamacpp_host=config.verifier.app.llamacpp_host,
+                    openrouter_upstream=config.verifier.app.openrouter_upstream,
                 ),
             )
         result = run_pipeline(
