@@ -92,4 +92,4 @@ def test_unusable_escalation_answer_keeps_first_findings_when_correction_does_no
     assert len(provider.requests) == 3
     assert result.assessments[0].verdict is ClaimVerdict.CONTRADICTED
     assert "escalation_classification_failed" in result.diagnostic_codes
-    assert result.selections[0].retrieval_method == "lexical-overlap-required/3"
+    assert result.selections[0].retrieval_method == "lexical-overlap-required/4"

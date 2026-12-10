@@ -41,6 +41,7 @@ def test_evidence_ranking_uses_overlap_then_source_order() -> None:
     )
     bundle = select_claim_evidence(
         claim(),
+        span_text=claim().anchor,
         source_index=index,
         counter=ConservativeUtf8TokenCounter(),
         max_tokens=1000,
@@ -69,6 +70,7 @@ def test_evidence_selection_packs_only_complete_passages_and_records_omissions()
     )
     bundle = select_claim_evidence(
         claim("Alpha"),
+        span_text=claim("Alpha").anchor,
         source_index=index,
         counter=ConservativeUtf8TokenCounter(),
         max_tokens=70,
@@ -89,6 +91,7 @@ def test_evidence_selection_deduplicates_provenance_but_preserves_distinct_ids()
     )
     bundle = select_claim_evidence(
         claim("Same"),
+        span_text=claim("Same").anchor,
         source_index=index,
         counter=ConservativeUtf8TokenCounter(),
         max_tokens=1000,
@@ -110,6 +113,7 @@ def test_evidence_selection_rejects_unknown_or_unfittable_provenance() -> None:
     with pytest.raises(ValueError, match="cannot hold"):
         select_claim_evidence(
             claim(),
+            span_text=claim().anchor,
             source_index=index,
             counter=ConservativeUtf8TokenCounter(),
             max_tokens=1,
@@ -127,6 +131,7 @@ def test_index_normalizes_composed_and_decomposed_unicode_before_ranking() -> No
 
     bundle = select_claim_evidence(
         claim("café growth"),
+        span_text=claim("café growth").anchor,
         source_index=index,
         counter=ConservativeUtf8TokenCounter(),
         max_tokens=53,
@@ -144,19 +149,21 @@ def test_index_is_immutable_and_reused_for_multiple_claims() -> None:
     assert index.entries[0].terms == frozenset({"alpha", "evidence"})
     first = select_claim_evidence(
         claim("Alpha"),
+        span_text=claim("Alpha").anchor,
         source_index=index,
         counter=ConservativeUtf8TokenCounter(),
         max_tokens=1000,
     )
     second = select_claim_evidence(
         claim("evidence"),
+        span_text=claim("evidence").anchor,
         source_index=index,
         counter=ConservativeUtf8TokenCounter(),
         max_tokens=1000,
     )
 
     assert first.passages == second.passages
-    assert first.selection.retrieval_method == "lexical-overlap-required/3"
+    assert first.selection.retrieval_method == "lexical-overlap-required/4"
 
 
 def runtime(*, context_window_tokens: int = 100) -> VerificationRuntime:
@@ -235,7 +242,11 @@ def test_evidence_selection_records_exact_serialized_token_cost() -> None:
     )
 
     bundle = select_claim_evidence(
-        claim("Alpha"), source_index=index, counter=counter, max_tokens=1000
+        claim("Alpha"),
+        span_text="Alpha",
+        source_index=index,
+        counter=counter,
+        max_tokens=1000,
     )
 
     assert bundle.selection.token_cost == counter.count(
@@ -253,6 +264,7 @@ def test_evidence_packs_low_overlap_segment_when_claim_number_is_present() -> No
     )
     bundle = select_claim_evidence(
         claim("The incident involved 16 skiers and snowboarders"),
+        span_text=claim("The incident involved 16 skiers and snowboarders").anchor,
         source_index=index,
         counter=ConservativeUtf8TokenCounter(),
         max_tokens=250,
