@@ -13,6 +13,7 @@ from summarizer.budget import BudgetError
 from summarizer.finalization import FinalizationVerificationError
 from summarizer.providers.base import (
     GenerationResult,
+    PromptBudgetExceededError,
     ProviderConnectionError,
     ProviderRequestError,
     ProviderRetriesExhaustedError,
@@ -314,6 +315,11 @@ def test_stop_flag_ends_stopped_keeping_finished_nodes_and_resume_completes(
             "Ollama is not reachable at http://ollama.test:11434.",
         ),
         (ProviderServerError("Ollama server request failed"), "provider_error", "Ollama server request failed"),
+        (
+            PromptBudgetExceededError("Ollama evaluated 9 prompt tokens"),
+            "prompt_budget_exceeded",
+            "Ollama evaluated 9 prompt tokens",
+        ),
         (BudgetError("no usable input capacity"), "budget_error", "no usable input capacity"),
         (KeyError("boom"), "internal_error", "KeyError: 'boom'"),
     ],

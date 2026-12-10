@@ -30,6 +30,7 @@ from summarizer.providers.base import (
     GenerationRequest,
     GenerationResult,
     ModelProvider,
+    PromptBudgetExceededError,
     ProviderError,
     ProviderResponseError,
 )
@@ -102,6 +103,11 @@ class VerificationRuntime:
     timeout_seconds: float
     context_window_tokens: int
     provider_identity: ProviderName = "openai"
+    # Where the verifier is served, for its cache keys. Empty means the main
+    # run's endpoint when the verifier is on the main run's provider.
+    ollama_host: str = ""
+    llamacpp_host: str = ""
+    openrouter_upstream: str = ""
 
     def __post_init__(self) -> None:
         if not self.model.strip():
@@ -112,6 +118,13 @@ class VerificationRuntime:
             raise ValueError("context_window_tokens must be positive")
         if self.provider_identity not in PROVIDER_NAMES:
             raise ValueError("provider_identity must be openai, ollama, openrouter or llamacpp")
+        for name, owner in (
+            ("ollama_host", "ollama"),
+            ("llamacpp_host", "llamacpp"),
+            ("openrouter_upstream", "openrouter"),
+        ):
+            if getattr(self, name) and self.provider_identity != owner:
+                raise ValueError(f"{name} is only valid for an {owner} verifier")
 
 
 @dataclass(frozen=True)
@@ -2843,6 +2856,9 @@ def verify_draft_once(
             generations=decomposition_generations,
             measure_answer=measure_decomposition_answer,
         )
+    except PromptBudgetExceededError:
+        # The server read more prompt than budgeted: a setup error, not a verdict.
+        raise
     except (ProviderError, VerificationResponseError):
         if not terminalize_errors:
             raise
@@ -3039,6 +3055,9 @@ def verify_draft_once(
             before_call=before_classification,
             generations=generations,
         )
+    except PromptBudgetExceededError:
+        # The server read more prompt than budgeted: a setup error, not a verdict.
+        raise
     except (ProviderError, VerificationResponseError):
         if not terminalize_errors:
             raise
@@ -3177,6 +3196,9 @@ def verify_draft_once(
                     ),
                     record=generations.append,
                 )
+            except PromptBudgetExceededError:
+                # The server read more prompt than budgeted: a setup error, not a verdict.
+                raise
             except (ProviderError, VerificationResponseError):
                 if not terminalize_errors:
                     raise
@@ -3302,6 +3324,9 @@ def verify_draft_once(
                 ),
                 record=record_reassessment,
             )
+        except PromptBudgetExceededError:
+            # The server read more prompt than budgeted: a setup error, not a verdict.
+            raise
         except (ProviderError, VerificationResponseError):
             if not terminalize_errors:
                 raise
@@ -4006,6 +4031,9 @@ def _verify_and_repair(
             progress.raise_if_stopped("before repair")
             try:
                 generation = runtime.provider.generate(build_request(batch))
+            except PromptBudgetExceededError:
+                # The server read more prompt than budgeted: a setup error, not a verdict.
+                raise
             except (ProviderError, VerificationResponseError):
                 return repair_failure("repair_provider_failed", attempted=version)
             repair_generations.append(generation)

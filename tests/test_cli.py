@@ -523,3 +523,451 @@ def test_dry_run_reports_section_count_only_with_the_flag(
     out = capsys.readouterr().out
     assert "Strategy:" in out
     assert "Sections: 2" in out
+
+
+# --- --target-ratio ---------------------------------------------------------
+
+
+def _write_words(path: Path, count: int) -> None:
+    path.write_text(" ".join(["word"] * count), encoding="utf-8")
+
+
+def _refuse(_config: AppConfig) -> ModelProvider:
+    raise AssertionError("provider constructed during dry run")
+
+
+def test_target_words_defaults_to_300_and_no_ratio() -> None:
+    parsed = parse_args([])
+
+    assert parsed.pipeline.target_words == 300
+    assert parsed.pipeline.target_ratio is None
+    assert parsed.verifier is None
+
+
+@pytest.mark.parametrize("ratio", ["0", "-0.5", "1.01", "2", "nan"])
+def test_target_ratio_out_of_range_is_rejected(
+    ratio: str, capsys: pytest.CaptureFixture[str]
+) -> None:
+    with pytest.raises(SystemExit):
+        parse_args(["--target-ratio", ratio])
+
+    assert "--target-ratio must be greater than 0 and at most 1" in capsys.readouterr().err
+
+
+def test_target_ratio_conflicts_with_target_words(capsys: pytest.CaptureFixture[str]) -> None:
+    with pytest.raises(SystemExit):
+        parse_args(["--target-ratio", "0.1", "--target-words", "100"])
+
+    assert "cannot be used together" in capsys.readouterr().err
+
+
+def test_target_ratio_one_is_accepted() -> None:
+    assert parse_args(["--target-ratio", "1"]).pipeline.target_ratio == 1.0
+
+
+@pytest.mark.parametrize(
+    ("words", "ratio", "expected"),
+    [(1000, "0.1", 100), (7, "0.5", 4), (3, "0.01", 1), (1000, "1", 1000)],
+)
+def test_main_resolves_the_ratio_against_the_source_word_count(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    words: int,
+    ratio: str,
+    expected: int,
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    _write_words(tmp_path / "input.txt", words)
+    configs = _spy_pipeline(monkeypatch)
+
+    exit_code = main(
+        ["--target-ratio", ratio, "--context-window", "100000"],
+        provider_factory=lambda _config: RecordingProvider("Summary."),
+        counter_factory=counter_factory,
+    )
+
+    assert exit_code == 0
+    config = configs[0]
+    assert config.target_words == expected  # type: ignore[attr-defined]
+    assert config.target_ratio == float(ratio)  # type: ignore[attr-defined]
+
+
+def test_dry_run_reports_the_resolved_target(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    _write_words(tmp_path / "input.txt", 400)
+
+    assert (
+        main(
+            ["--dry-run", "--target-ratio", "0.25"],
+            provider_factory=_refuse,
+            counter_factory=counter_factory,
+        )
+        == 0
+    )
+
+    assert "Target words: 100 (ratio 0.25 of 400 words)" in capsys.readouterr().out
+
+    assert main(["--dry-run"], provider_factory=_refuse, counter_factory=counter_factory) == 0
+    assert "Target words" not in capsys.readouterr().out
+
+
+def test_descriptor_records_the_ratio_only_when_set(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from summarizer import pipeline
+
+    seen: list[str] = []
+    real = pipeline.json.dumps
+
+    def spy(obj: object, *args: object, **kwargs: object) -> str:
+        if isinstance(obj, dict) and "verification_runtime" in obj and "pipeline" in obj:
+            seen.append(json.dumps(obj["pipeline"], sort_keys=True, default=str))
+        return real(obj, *args, **kwargs)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(pipeline.json, "dumps", spy)
+    monkeypatch.chdir(tmp_path)
+    _write_words(tmp_path / "input.txt", 50)
+
+    def run(extra: list[str], name: str) -> None:
+        assert (
+            main(
+                [
+                    "--cache-dir", str(tmp_path / name), "--run-id", name,
+                    "--audit", str(tmp_path / f"{name}.json"),
+                    "--context-window", "100000", *extra,
+                ],
+                provider_factory=lambda _config: RecordingProvider("Summary."),
+                counter_factory=counter_factory,
+            )
+            == 0
+        )
+
+    run([], "plain")
+    run(["--target-ratio", "0.5"], "ratio")
+
+    assert "target_ratio" not in seen[0]
+    assert '"target_ratio": 0.5' in seen[1]
+    assert '"target_words": 25' in seen[1]
+
+
+def test_resume_with_the_same_ratio_matches_and_a_different_ratio_does_not(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    _write_words(tmp_path / "input.txt", 50)
+
+    def run(ratio: str, *extra: str) -> int:
+        return main(
+            [
+                "--cache-dir", str(tmp_path / "cache"), "--run-id", "r1",
+                "--audit", str(tmp_path / "audit.json"),
+                "--context-window", "100000", "--target-ratio", ratio, *extra,
+            ],
+            provider_factory=lambda _config: RecordingProvider("Summary."),
+            counter_factory=counter_factory,
+        )
+
+    assert run("0.5") == 0
+    assert run("0.5", "--resume") == 0
+    capsys.readouterr()
+    assert run("0.4", "--resume") == 1
+    assert "Summarization failed" in capsys.readouterr().err
+
+
+# --- verifier options -------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "arguments",
+    [
+        ["--verifier-model", "m"],
+        ["--verifier-provider", "ollama", "--verifier-model", "m"],
+        ["--verifier-host", "http://h:1"],
+        ["--verifier-context-window", "9000"],
+    ],
+)
+def test_verifier_options_require_verify(
+    arguments: list[str], capsys: pytest.CaptureFixture[str]
+) -> None:
+    with pytest.raises(SystemExit):
+        parse_args(arguments)
+
+    assert "requires --verify" in capsys.readouterr().err
+
+
+def test_verifier_model_alone_inherits_the_main_provider_and_host() -> None:
+    parsed = parse_args(
+        ["--verify", "--provider", "ollama", "--model", "big", "--ollama-host", "http://gpu:1",
+         "--verifier-model", "small"]
+    )
+
+    assert parsed.verifier is not None
+    assert parsed.verifier.app.provider == "ollama"
+    assert parsed.verifier.app.model == "small"
+    assert parsed.verifier.app.ollama_host == "http://gpu:1"
+    assert parsed.verifier.context_window is None
+
+
+def test_verifier_provider_that_differs_requires_a_model(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    with pytest.raises(SystemExit):
+        parse_args(["--verify", "--verifier-provider", "ollama"])
+
+    assert "--verifier-model is required" in capsys.readouterr().err
+
+
+def test_verifier_provider_equal_to_main_may_omit_the_model() -> None:
+    parsed = parse_args(
+        ["--verify", "--verifier-provider", "openai", "--verifier-context-window", "1000"]
+    )
+
+    assert parsed.verifier is not None
+    assert parsed.verifier.app.model == "gpt-4o-mini"
+    assert parsed.verifier.context_window == 1000
+
+
+def test_verifier_host_rules(capsys: pytest.CaptureFixture[str]) -> None:
+    with pytest.raises(SystemExit):
+        parse_args(["--verify", "--verifier-model", "m", "--verifier-host", "http://h:1"])
+    assert "only valid with a verifier on ollama or llamacpp" in capsys.readouterr().err
+
+    parsed = parse_args(
+        ["--verify", "--verifier-provider", "ollama", "--verifier-model", "m",
+         "--verifier-host", "http://v:1"]
+    )
+    assert parsed.verifier is not None
+    assert parsed.verifier.app.ollama_host == "http://v:1"
+    assert parsed.app.ollama_host == ""
+
+    default = parse_args(["--verify", "--verifier-provider", "ollama", "--verifier-model", "m"])
+    assert default.verifier is not None
+    assert default.verifier.app.ollama_host == "http://localhost:11434"
+
+    llama = parse_args(["--verify", "--verifier-provider", "llamacpp", "--verifier-model", "m"])
+    assert llama.verifier is not None
+    assert llama.verifier.app.llamacpp_host == cli.DEFAULT_LLAMACPP_HOST
+    assert llama.verifier.app.ollama_host == ""
+
+
+def test_verifier_model_rules_follow_the_main_model_rules(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    with pytest.raises(SystemExit):
+        parse_args(["--verify", "--verifier-provider", "openrouter", "--verifier-model", "a b"])
+    assert "OpenRouter model ID" in capsys.readouterr().err
+
+    with pytest.raises(SystemExit):
+        parse_args(["--verify", "--verifier-context-window", "0"])
+    assert "must be positive" in capsys.readouterr().err
+
+
+def test_openrouter_pin_carries_to_an_openrouter_verifier_only() -> None:
+    pinned = ["--verify", "--provider", "openrouter", "--model", "a/b",
+              "--openrouter-upstream", "deepinfra"]
+    parsed = parse_args([*pinned, "--verifier-model", "c/d"])
+    assert parsed.verifier is not None
+    assert parsed.verifier.app.openrouter_upstream == "deepinfra"
+
+    other = parse_args([*pinned, "--verifier-provider", "ollama", "--verifier-model", "c"])
+    assert other.verifier is not None
+    assert other.verifier.app.openrouter_upstream == ""
+
+
+class _WindowProvider(RecordingProvider):
+    def __init__(self, window: int | None) -> None:
+        super().__init__("Summary.")
+        self.window = window
+        self.context_calls: list[tuple[str, int | None, float]] = []
+
+    def configure_context_window(
+        self, model: str, requested: int | None, *, timeout_seconds: float
+    ) -> int | None:
+        self.context_calls.append((model, requested, timeout_seconds))
+        return self.window
+
+
+def _spy_pipeline(monkeypatch: pytest.MonkeyPatch) -> list[object]:
+    import types
+
+    configs: list[object] = []
+
+    def fake(*_args: object, **kwargs: object) -> object:
+        configs.append(kwargs["config"])
+        return types.SimpleNamespace(final=types.SimpleNamespace(text="Summary."))
+
+    monkeypatch.setattr(cli, "run_pipeline", fake)
+    return configs
+
+
+def test_main_hands_the_pipeline_a_separate_verifier_runtime(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "input.txt").write_text("Source.", encoding="utf-8")
+    configs = _spy_pipeline(monkeypatch)
+    built: list[AppConfig] = []
+    counters: list[AppConfig] = []
+    main_provider = RecordingProvider("Summary.")
+    verifier_provider = _WindowProvider(40_000)
+
+    def provider_factory(app: AppConfig) -> ModelProvider:
+        built.append(app)
+        return verifier_provider if app.provider == "ollama" else main_provider
+
+    def counting(app: AppConfig) -> CharacterCounter:
+        counters.append(app)
+        return CharacterCounter()
+
+    exit_code = main(
+        ["--verify", "--context-window", "100000", "--timeout", "42",
+         "--verifier-provider", "ollama", "--verifier-model", "judge",
+         "--verifier-host", "http://v:1"],
+        provider_factory=provider_factory,
+        counter_factory=counting,
+    )
+
+    assert exit_code == 0
+    assert [app.provider for app in built] == ["openai", "ollama"]
+    assert [app.provider for app in counters] == ["openai", "ollama"]
+    assert built[1].ollama_host == "http://v:1"
+    runtime = configs[0].verification_runtime  # type: ignore[attr-defined]
+    assert runtime.provider_identity == "ollama"
+    assert runtime.model == "judge"
+    assert runtime.context_window_tokens == 40_000
+    assert runtime.timeout_seconds == 42
+    assert runtime.counter.identity == "test:characters"
+    assert (runtime.ollama_host, runtime.llamacpp_host, runtime.openrouter_upstream) == (
+        "http://v:1",
+        "",
+        "",
+    )
+    assert isinstance(runtime.provider, cli.RetryingProvider)
+    assert verifier_provider.context_calls == [("judge", None, 42)]
+    assert configs[0].verification.enabled is True  # type: ignore[attr-defined]
+
+
+def test_explicit_verifier_window_is_passed_to_the_provider_and_used(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "input.txt").write_text("Source.", encoding="utf-8")
+    configs = _spy_pipeline(monkeypatch)
+    verifier_provider = _WindowProvider(None)
+
+    exit_code = main(
+        ["--verify", "--provider", "ollama", "--model", "big", "--context-window", "100000",
+         "--verifier-model", "small", "--verifier-context-window", "20000"],
+        provider_factory=lambda app: (
+            verifier_provider if app.model == "small" else RecordingProvider("Summary.")
+        ),
+        counter_factory=counter_factory,
+    )
+
+    assert exit_code == 0
+    assert verifier_provider.context_calls == [("small", 20_000, 600)]
+    runtime = configs[0].verification_runtime  # type: ignore[attr-defined]
+    assert runtime.context_window_tokens == 20_000
+    assert runtime.provider_identity == "ollama"
+
+
+def test_known_openai_verifier_window_comes_from_the_model_table(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "input.txt").write_text("Source.", encoding="utf-8")
+    configs = _spy_pipeline(monkeypatch)
+
+    assert (
+        main(
+            ["--verify", "--provider", "ollama", "--model", "big", "--context-window", "100000",
+             "--verifier-provider", "openai", "--verifier-model", "gpt-4o-mini"],
+            provider_factory=lambda _app: RecordingProvider("Summary."),
+            counter_factory=counter_factory,
+        )
+        == 0
+    )
+
+    runtime = configs[0].verification_runtime  # type: ignore[attr-defined]
+    assert runtime.provider_identity == "openai"
+    assert runtime.context_window_tokens == 128_000
+
+
+def test_without_verifier_options_no_runtime_is_injected(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "input.txt").write_text("Source.", encoding="utf-8")
+    configs = _spy_pipeline(monkeypatch)
+    built: list[AppConfig] = []
+
+    def provider_factory(app: AppConfig) -> ModelProvider:
+        built.append(app)
+        return RecordingProvider("Summary.")
+
+    assert (
+        main(["--verify"], provider_factory=provider_factory, counter_factory=counter_factory)
+        == 0
+    )
+    assert len(built) == 1
+    assert configs[0].verification_runtime is None  # type: ignore[attr-defined]
+
+
+def test_too_small_verifier_window_fails_before_the_run(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "input.txt").write_text("Source.", encoding="utf-8")
+    configs = _spy_pipeline(monkeypatch)
+
+    exit_code = main(
+        ["--verify", "--verifier-model", "gpt-4o-mini", "--verifier-context-window", "9000"],
+        provider_factory=lambda _app: RecordingProvider("Summary."),
+        counter_factory=counter_factory,
+    )
+
+    err = capsys.readouterr().err
+    assert exit_code == 1
+    assert "cannot hold a verification request" in err
+    assert "9000" in err
+    assert configs == []
+    assert not (tmp_path / "output.txt").exists()
+
+
+def test_dry_run_reports_the_verifier_without_contacting_a_provider(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "input.txt").write_text("Source.", encoding="utf-8")
+
+    exit_code = main(
+        ["--dry-run", "--verify", "--verifier-provider", "ollama", "--verifier-model", "judge",
+         "--verifier-context-window", "32000"],
+        provider_factory=_refuse,
+        counter_factory=counter_factory,
+    )
+
+    out = capsys.readouterr().out
+    assert exit_code == 0
+    assert "Verifier provider: ollama" in out
+    assert "Verifier model: judge" in out
+    assert "Verifier token counts: exact (test:characters)" in out
+    assert "Verifier context window: 32000 tokens" in out
+
+
+def test_dry_run_rejects_an_explicit_verifier_window_that_is_too_small(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "input.txt").write_text("Source.", encoding="utf-8")
+
+    exit_code = main(
+        ["--dry-run", "--verify", "--verifier-context-window", "9000"],
+        provider_factory=_refuse,
+        counter_factory=counter_factory,
+    )
+
+    assert exit_code == 1
+    assert "cannot hold a verification request" in capsys.readouterr().err

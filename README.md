@@ -37,6 +37,14 @@ ollama pull gemma3:4b
 
 The default Ollama endpoint is `http://localhost:11434`. Use `--ollama-host` for another endpoint. The application does not pull models automatically. A missing model and an unavailable service produce actionable provider errors.
 
+Ollama does not reject a prompt that exceeds `num_ctx`. It truncates the prompt and logs that only at debug level. Every request here is budgeted to fit, so this should not happen. As a guard, the Ollama adapter checks `prompt_eval_count` after each response. If it is larger than `num_ctx - num_predict`, the run fails with a `PromptBudgetExceededError`, which is not retried. This holds during verification too, where other provider errors only fail the check in progress. The cause is a token count that is too low for the model, or truncated input. Check the model's token counter, or set `--context-window`. The check cannot misfire on a prompt-cache hit, because caching only lowers the count. It can miss truncation on a cached request.
+
+Settings that affect long inputs are set on the Ollama server, not in this project:
+
+- KV cache quantization needs Flash Attention. Set `OLLAMA_FLASH_ATTENTION=1`, then `OLLAMA_KV_CACHE_TYPE`.
+- `q8_0` usually has no noticeable impact on quality. The loss from `q4_0` may be more noticeable at higher context sizes. Prefer `f16` or `q8_0` for long documents.
+- `OLLAMA_NUM_PARALLEL` multiplies the context memory Ollama allocates. A 32k context with 4 parallel requests needs memory for 128k. Keep it in line with `--max-concurrency`.
+
 For llama.cpp, start `llama-server` yourself with the model to run. Give the model a name with `--alias`, and keep `--jinja` on so the server applies the model's chat template:
 
 ```sh
@@ -102,6 +110,10 @@ python main.py --dry-run
 
 For `--provider openrouter` the dry run also prints the provider, model, pinned upstream, where the context window came from, and whether token counts are estimates. It stays offline, so the window is the explicit `--context-window` or an assumed value; only a real run reads OpenRouter's model listing.
 
+`--target-ratio R` sets the target to the source's word count times `R`, rounded and at least 1, counting words as the length band does (whitespace-separated). It is resolved once the source is read, so a `--resume` run with the same source and ratio resolves to the same target and matches its descriptor. The dry run prints the resolved `Target words` and the ratio. The run descriptor records `target_ratio` only when the option is used.
+
+`--verifier-provider`, `--verifier-model`, `--verifier-host` and `--verifier-context-window` run `--verify` on a different model, and each requires `--verify`. The verifier is built like the main provider (same retry policy and timeout), and its context window is resolved the same way: the explicit value, else what the provider reports, else the known model table, else an assumed window that stderr flags. A verifier whose window minus the verification output reserve and safety margin is below the verification request budget (8192 tokens) fails before any request. An OpenRouter verifier inherits a pinned `--openrouter-upstream`. With `--cache-dir`, cached verification results are keyed by the verifier's provider, model and host, so changing `--verifier-host` verifies again. The dry run prints the verifier provider, model, token-count kind and window without contacting any provider, and the audit records which verifier ran.
+
 An explicit-source example is:
 
 ```sh
@@ -146,10 +158,15 @@ Run `python main.py --help` for parser-generated help. The complete options are:
 | `--safety-margin-fraction FRACTION`              | `0.02`                   | Fractional safety margin; the larger margin applies.                                                                                   |
 | `--max-direct-tokens TOKENS`                     | unset                    | Optional direct-path cap used by `auto`.                                                                                               |
 | `--target-words N`                               | `300`                    | Target size for final editorial writing.                                                                                               |
+| `--target-ratio R`                               | unset                    | Target size as `R` times the source's word count (`0 < R <= 1`); excludes `--target-words`.                                            |
 | `--chunk-tokens TOKENS`                          | unset                    | Maximum leaf segment tokens; unset uses measured hierarchical capacity.                                                                |
 | `--overlap-tokens TOKENS`                        | `0`                      | Context overlap around adjacent segment cores.                                                                                         |
 | `--max-merge-children N`                         | unset                    | Optional upper bound on children per merge.                                                                                            |
 | `--verify`                                       | off                      | Verify final-draft claims against bounded source evidence.                                                                             |
+| `--verifier-provider {openai,ollama,openrouter,llamacpp}` | `--provider`             | With `--verify`, run verification on another provider. Needs `--verifier-model` unless it equals `--provider`.                         |
+| `--verifier-model MODEL`                         | `--model`                | With `--verify`, the model that verifies; same naming rules as `--model`.                                                              |
+| `--verifier-host URL`                            | main host option         | With `--verify` and an `ollama` or `llamacpp` verifier, the server for verification requests.                                          |
+| `--verifier-context-window TOKENS`               | unset                    | With `--verify`, the verifier's total context window; otherwise the provider's report, the model table, or an assumed value.           |
 | `--max-repair-passes N`                          | `1`                      | Maximum verification repair passes (`0` disables repairs while verification remains enabled).                                          |
 | `--citations`                                    | off                      | Append a deterministic, source-ordered `Sources:` list.                                                                                |
 | `--audit PATH`                                   | unset                    | Write validated audit JSON (`audit/2`, `audit/3` with direct-run reliability metadata, or `audit/4` for hierarchical merge grounding). |
@@ -195,6 +212,8 @@ Retryable timeout, rate-limit, connection, and server failures use bounded expon
 ## Verification limitations
 
 `--verify` decomposes the editorial draft into claims, retrieves bounded complete source cores, classifies claims as `supported`, `contradicted`, `insufficiently_supported`, or `not_meaningfully_verifiable`, and may qualify, replace, or remove a problematic span within the repair budget. A `supported` verdict is evidence-scoped, not proof of factual perfection. Retrieval can be incomplete, and malformed verification, capacity failures, or unresolved material contradictions fail closed. Verification uses the selected provider by default and can consume additional requests and budget.
+
+When verification ran, `publication.preservation` (and each verified section publication's `preservation`) reports what verification cost the draft: `draft_sentences` and `draft_words` (the editorial draft as it entered the first verification pass, before any repair, substitution, or removal; a cut-off last sentence still counts), `published_sentences` and `published_words`, `removed_sentences` and `removed_words` (totals over `removed_sentences[]`), and `removed_by_verdict[]` with one `{verdict, sentences, words}` entry per verdict that occurs, in the order the audit module lists the verdicts. Section-mode records also carry `unresolved_sentences` and `unresolved_words` when sentences were left unresolved. Words use the same counter as the length band, so draft words need not equal published plus removed words: repairs rewrite sentences. The key is absent when verification was off and in older audits. The run prints one line on stderr, for example `Verification kept 1,234 of 1,500 draft words; removed 6 sentences (412 words): insufficiently_supported 4, orphaned_reference 2.`
 
 Each supporting quote must be a contiguous passage of its named evidence. Spacing, curly quotes and apostrophes, and dash variants are ignored when matching, because models return a source's line breaks and typographic marks as plain characters. The audit records the source's own text and offsets. A quote that differs in any other character does not count as support.
 
