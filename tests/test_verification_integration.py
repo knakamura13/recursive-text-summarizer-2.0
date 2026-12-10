@@ -837,7 +837,7 @@ def test_injected_verifier_runtime_reuses_its_own_cached_terminal_result(tmp_pat
                 document,
                 attempted_summary,
                 CharacterCounter(),
-                app=app(),
+                app=AppConfig(provider="ollama", model="gpt-4o-mini", timeout_seconds=30, ollama_host="http://localhost:11434"),
                 strategy=strategy(),
                 config=PipelineConfig(
                     **{
