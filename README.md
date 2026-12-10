@@ -37,6 +37,14 @@ ollama pull gemma3:4b
 
 The default Ollama endpoint is `http://localhost:11434`. Use `--ollama-host` for another endpoint. The application does not pull models automatically. A missing model and an unavailable service produce actionable provider errors.
 
+Ollama does not reject a prompt that exceeds `num_ctx`. It truncates the prompt and logs that only at debug level. Every request here is budgeted to fit, so this should not happen. As a guard, the Ollama adapter checks `prompt_eval_count` after each response. If it is larger than `num_ctx - num_predict`, the run fails with a `PromptBudgetExceededError`, which is not retried. The cause is a token count that is too low for the model, or truncated input. Check the model's token counter, or set `--context-window`. The check cannot misfire on a prompt-cache hit, because caching only lowers the count. It can miss truncation on a cached request.
+
+Settings that affect long inputs are set on the Ollama server, not in this project:
+
+- KV cache quantization needs Flash Attention. Set `OLLAMA_FLASH_ATTENTION=1`, then `OLLAMA_KV_CACHE_TYPE`.
+- `q8_0` usually has no noticeable impact on quality. The loss from `q4_0` may be more noticeable at higher context sizes. Prefer `f16` or `q8_0` for long documents.
+- `OLLAMA_NUM_PARALLEL` multiplies the context memory Ollama allocates. A 32k context with 4 parallel requests needs memory for 128k. Keep it in line with `--max-concurrency`.
+
 For llama.cpp, start `llama-server` yourself with the model to run. Give the model a name with `--alias`, and keep `--jinja` on so the server applies the model's chat template:
 
 ```sh
