@@ -56,6 +56,27 @@ JSON paths read by the web application (offsets are code points, i.e. Python
     `replacement_verdict` from a pass over the swapped draft (`unverified` when
     that pass could not run), and `action` (`replaced` only when supported and
     published, else `removed`).
+  - `preservation`, absent when verification was off and in older audits (the
+    schema version is unchanged, and a run without verification writes no
+    `preservation` key): what verification cost the draft, in sentences and
+    words. `draft_sentences`/`draft_words` measure the editorial draft as it
+    entered the first verification pass (after literal restoration and any
+    trim, before every repair, substitution and removal; a cut-off last
+    sentence, removed before verification, still counts as draft).
+    `published_sentences`/`published_words` measure the published text,
+    `removed_sentences`/`removed_words` total `removed_sentences[]`, and
+    `removed_by_verdict[]` splits that total into one `{verdict, sentences,
+    words}` entry per verdict that occurs, in the order the verdicts are
+    listed above. Words are counted with the pipeline's own `word_count`
+    (whitespace-separated tokens, as for the length band and a section's
+    `words`). Draft words need not equal published plus removed words:
+    repairs rewrite sentences, so a rewritten sentence counts in the draft
+    under its old wording and in the published text under its new one. A
+    section mode summary assembled from section prose sums its sections'
+    records (heading lines count in no section's words) and may add
+    `unresolved_sentences`/`unresolved_words` for sentences whose verification
+    did not finish. A summary written whole has no unresolved sentences of its
+    own: they are listed in `removed_sentences[]` as `unverified`.
 - `sections[]`, present only when the run summarized by section (the schema
   version is unchanged: a run without section mode writes no `sections` key,
   so its audit is byte-identical to before). One record per section of the
@@ -73,6 +94,9 @@ JSON paths read by the web application (offsets are code points, i.e. Python
   or under one sentence's share of the target, so its heading stands alone and
   no model was called), `kind`, `sentences[]` and `removed_sentences[]` as
   above but checked only against the section's own segments,
+  `preservation` (absent unless verification ran for the section; as above,
+  measured on the section's own draft, with `unresolved_sentences` and
+  `unresolved_words` present exactly when `unresolved_sentences[]` is),
   `unresolved_sentences[]` (absent when empty, and only on a `verified` or
   `empty` section: each drafted sentence whose verification did not finish,
   never published and not in `removed_sentences[]`, with `text`, `code` (the
@@ -125,7 +149,7 @@ from enum import Enum
 from math import isfinite
 from pathlib import Path
 from tempfile import NamedTemporaryFile
-from typing import TYPE_CHECKING, Annotated, Any, Literal
+from typing import TYPE_CHECKING, Annotated, Any, Literal, get_args
 
 from pydantic import (
     BaseModel,
@@ -138,6 +162,7 @@ from pydantic import (
     model_validator,
 )
 
+from summarizer.compression import word_count
 from summarizer.config import MODEL_IDENTITY, PROVIDER_NAMES, normalize_openrouter_upstream
 from summarizer.hierarchy import TreeNode
 from summarizer.providers.base import GenerationResult
@@ -784,6 +809,97 @@ class AuditRemovedSentence(_AuditRecord):
         return data
 
 
+RemovedVerdict = Literal[
+    "contradicted",
+    "insufficiently_supported",
+    "not_meaningfully_verifiable",
+    "unverified",
+    "unfinished",
+    "orphaned_reference",
+]
+REMOVED_VERDICTS: tuple[str, ...] = get_args(RemovedVerdict)
+
+
+class AuditRemovedVerdictTotal(_AuditRecord):
+    """The removed sentences, and their words, that carry one verdict."""
+
+    verdict: RemovedVerdict
+    sentences: int = Field(ge=1)
+    words: int = Field(ge=0)
+
+
+class AuditPreservation(_AuditRecord):
+    """How much of the editorial draft verification kept, and what it removed.
+
+    Draft counts are taken as the draft entered the first verification pass;
+    every count uses the pipeline's `word_count`. Repairs rewrite sentences,
+    so draft words need not equal published plus removed words. The
+    `unresolved_*` counts are present only where a record lists sentences
+    whose verification did not finish, and always together.
+    """
+
+    draft_sentences: int = Field(ge=0)
+    draft_words: int = Field(ge=0)
+    published_sentences: int = Field(ge=0)
+    published_words: int = Field(ge=0)
+    removed_sentences: int = Field(ge=0)
+    removed_words: int = Field(ge=0)
+    removed_by_verdict: tuple[AuditRemovedVerdictTotal, ...] = ()
+    unresolved_sentences: int | None = Field(default=None, ge=0)
+    unresolved_words: int | None = Field(default=None, ge=0)
+
+    @model_validator(mode="after")
+    def _totals_are_consistent(self) -> AuditPreservation:
+        order = [REMOVED_VERDICTS.index(item.verdict) for item in self.removed_by_verdict]
+        if order != sorted(set(order)):
+            raise ValueError("removed verdicts must be unique and in documented order")
+        if (
+            sum(item.sentences for item in self.removed_by_verdict) != self.removed_sentences
+            or sum(item.words for item in self.removed_by_verdict) != self.removed_words
+        ):
+            raise ValueError("removed verdict totals must sum to the removed totals")
+        if (self.unresolved_sentences is None) != (self.unresolved_words is None):
+            raise ValueError("unresolved sentences and words are recorded together")
+        return self
+
+    @model_serializer(mode="wrap")
+    def _omit_absent_unresolved(self, handler: SerializerFunctionWrapHandler) -> dict[str, Any]:
+        data = handler(self)
+        for key in ("unresolved_sentences", "unresolved_words"):
+            if data.get(key) is None:
+                data.pop(key, None)
+        return data
+
+
+def removed_verdict_totals(
+    removed: Sequence[AuditRemovedSentence],
+) -> tuple[AuditRemovedVerdictTotal, ...]:
+    """One total per verdict that occurs in `removed`, in documented order."""
+    totals: list[AuditRemovedVerdictTotal] = []
+    for verdict in REMOVED_VERDICTS:
+        matching = [item for item in removed if item.verdict == verdict]
+        if matching:
+            totals.append(
+                AuditRemovedVerdictTotal(
+                    verdict=verdict,  # type: ignore[arg-type]
+                    sentences=len(matching),
+                    words=sum(word_count(item.text) for item in matching),
+                )
+            )
+    return tuple(totals)
+
+
+def _preservation_matches_removed(
+    preservation: AuditPreservation, removed: Sequence[AuditRemovedSentence]
+) -> None:
+    if (
+        preservation.removed_sentences != len(removed)
+        or preservation.removed_words != sum(word_count(item.text) for item in removed)
+        or preservation.removed_by_verdict != removed_verdict_totals(removed)
+    ):
+        raise ValueError("preservation must match the removed sentences")
+
+
 class AuditUnresolvedSentence(_AuditRecord):
     """A drafted sentence whose verification did not finish; it never publishes.
 
@@ -911,6 +1027,8 @@ class AuditPublication(_AuditRecord):
     substitutions: tuple[AuditSubstitution, ...] = ()
     headings: tuple[AuditHeading, ...] = ()
     section_words: tuple[AuditSectionWords, ...] = ()
+    # Absent when verification was off and in older audits.
+    preservation: AuditPreservation | None = None
 
     @model_validator(mode="after")
     def _sentences_are_ordered(self) -> AuditPublication:
@@ -946,6 +1064,10 @@ class AuditPublication(_AuditRecord):
             raise ValueError("section words must name each section once")
         if not {heading.section_id for heading in self.headings} <= set(words_ids):
             raise ValueError("every heading's section must record its words")
+        if self.preservation is not None:
+            _preservation_matches_removed(self.preservation, self.removed_sentences)
+            if self.preservation.published_sentences != len(self.sentences):
+                raise ValueError("preservation must count the published sentences")
         return self
 
     @model_serializer(mode="wrap")
@@ -956,6 +1078,8 @@ class AuditPublication(_AuditRecord):
         for key in ("substitutions", "headings", "section_words"):
             if not data.get(key):
                 data.pop(key, None)
+        if data.get("preservation") is None:
+            data.pop("preservation", None)
         return data
 
 
@@ -1001,6 +1125,8 @@ class AuditSectionPublication(_AuditRecord):
     words: int = Field(ge=0)
     # Absent when empty, so audits without unfinished verification are unchanged.
     unresolved_sentences: tuple[AuditUnresolvedSentence, ...] = ()
+    # Present only on a verified section, or an empty one whose draft was checked.
+    preservation: AuditPreservation | None = None
 
     _valid_segment_ids = field_validator("segment_ids")(_audit_segment_ids)
     _valid_reason = field_validator("reason", mode="before")(
@@ -1012,6 +1138,7 @@ class AuditSectionPublication(_AuditRecord):
         _audit_page_range(self.page_start, self.page_end)
         if self.unresolved_sentences and self.status not in ("verified", "empty"):
             raise ValueError("only a verified or empty section has unresolved sentences")
+        self._preservation_agrees()
         if self.status == "heading_only":
             if (
                 self.sentences
@@ -1045,6 +1172,28 @@ class AuditSectionPublication(_AuditRecord):
             raise ValueError("section citations must lie in the section's segments")
         return self
 
+    def _preservation_agrees(self) -> None:
+        preservation = self.preservation
+        if preservation is None:
+            return
+        if self.status not in ("verified", "empty"):
+            raise ValueError("only a verified or empty section records preservation")
+        _preservation_matches_removed(preservation, self.removed_sentences)
+        if (
+            preservation.published_sentences != len(self.sentences)
+            or preservation.published_words != self.words
+        ):
+            raise ValueError("preservation must count the published prose")
+        if (preservation.unresolved_sentences is not None) != bool(self.unresolved_sentences) or (
+            preservation.unresolved_sentences is not None
+            and (
+                preservation.unresolved_sentences != len(self.unresolved_sentences)
+                or preservation.unresolved_words
+                != sum(word_count(item.text) for item in self.unresolved_sentences)
+            )
+        ):
+            raise ValueError("preservation must match the unresolved sentences")
+
     @model_serializer(mode="wrap")
     def _omit_absent_kind_and_reason(
         self, handler: SerializerFunctionWrapHandler
@@ -1055,6 +1204,8 @@ class AuditSectionPublication(_AuditRecord):
                 data.pop(key, None)
         if not data.get("unresolved_sentences"):
             data.pop("unresolved_sentences", None)
+        if data.get("preservation") is None:
+            data.pop("preservation", None)
         return data
 
 
@@ -1145,6 +1296,8 @@ def _sections_link_resolve(
             raise ValueError("verified section prose requires verification")
         elif publication.status == "unverified" and verification.enabled:
             raise ValueError("an unverified section requires verification to be off")
+        if publication.preservation is not None and not verification.enabled:
+            raise ValueError("preservation requires verification")
         if any(
             evidence.segment_id not in publication.segment_ids
             for sentence in publication.sentences
@@ -1594,6 +1747,8 @@ def _publication_links_resolve(
             raise ValueError("published sentence verdicts must match verification")
         if any(evidence.segment_id not in segment_ids for evidence in sentence.evidence):
             raise ValueError("sentence evidence must resolve to source segments")
+    if publication.preservation is not None and not verification.enabled:
+        raise ValueError("preservation requires verification")
     if not verification.enabled and (
         publication.kind != "editorial"
         or publication.removed_sentences
