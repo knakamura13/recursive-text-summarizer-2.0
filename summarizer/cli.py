@@ -6,6 +6,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, replace
 from pathlib import Path
 
+from summarizer.audit import AuditPreservation
 from summarizer.budget import BudgetReport, resolve_context_window, select_strategy
 from summarizer.config import (
     AppConfig,
@@ -470,6 +471,32 @@ def _report_openrouter_run(
         print(notice, file=sys.stderr)
 
 
+def _plural(count: int, noun: str) -> str:
+    return f"{count:,} {noun}{'' if count == 1 else 's'}"
+
+
+def preservation_notice(preservation: AuditPreservation | None) -> str | None:
+    """One line on what verification removed from the draft, or None when it did not run."""
+    if preservation is None:
+        return None
+    line = (
+        f"Verification kept {preservation.published_words:,} of "
+        f"{preservation.draft_words:,} draft words; removed "
+        f"{_plural(preservation.removed_sentences, 'sentence')} "
+        f"({_plural(preservation.removed_words, 'word')})"
+    )
+    if preservation.removed_by_verdict:
+        line += ": " + ", ".join(
+            f"{item.verdict} {item.sentences:,}" for item in preservation.removed_by_verdict
+        )
+    if preservation.unresolved_sentences:
+        line += (
+            f"; {_plural(preservation.unresolved_sentences, 'sentence')} "
+            f"({_plural(preservation.unresolved_words or 0, 'word')}) left unresolved"
+        )
+    return line + "."
+
+
 def _report_request_count(provider: object) -> None:
     """Log how many chat requests were sent, since each one is billed."""
     count = getattr(provider, "request_count", None)
@@ -652,6 +679,9 @@ def main(
         # pipeline. The ordinary audit remains an independent atomic file.
         if not config.pipeline.cache.enabled:
             _atomic_replace(config.app.output_path, result.final.text.encode("utf-8"))
+        notice = preservation_notice(getattr(result.final, "preservation", None))
+        if notice is not None:
+            print(notice, file=sys.stderr)
         if config.app.provider == "openrouter":
             _report_request_count(raw_provider)
         return 0
