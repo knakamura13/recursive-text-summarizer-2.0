@@ -158,6 +158,7 @@ RETRIEVAL_METHODS = frozenset(
     {
         "lexical-overlap/1",
         "lexical-overlap-required/3",
+        "lexical-overlap-required/4",
         "lexical-overlap/1-escalation",
         "lexical-overlap/1-escalated",
     }
@@ -1093,7 +1094,7 @@ _WARD_OR_DISTRICT = re.compile(
 _SIGNIFICANT_NUMBER = re.compile(
     r"\b\d{2,}\b|\b\d{1,3}(?:,\d{3})+\b"
 )
-_EVIDENCE_RETRIEVAL_METHOD = "lexical-overlap-required/3"
+_EVIDENCE_RETRIEVAL_METHOD = "lexical-overlap-required/4"
 
 
 def _claim_literal_tokens(claim: Claim) -> tuple[tuple[str, ...], tuple[str, ...], tuple[str, ...]]:
@@ -1301,20 +1302,29 @@ def build_source_lexical_index(
 def select_claim_evidence(
     claim: Claim,
     *,
+    span_text: str,
     source_index: SourceLexicalIndex,
     counter: TokenCounter,
     max_tokens: int,
 ) -> EvidenceBundle:
-    """Rank legal source cores and greedily pack complete passages."""
+    """Rank legal source cores and greedily pack complete passages.
+
+    Cores that literally hold the claim's numbers or names come first, then
+    those sharing the most terms with the anchor. The terms of the claim's
+    whole sentence (`span_text`) break ties, since an anchor is often a short
+    phrase that many cores share. Source order breaks the rest.
+    """
     if max_tokens <= 0:
         raise VerificationCapacityError("evidence max_tokens must be positive")
     claim_terms = _terms(claim.anchor)
+    sentence_terms = _terms(span_text)
     required_ids = required_segment_ids(claim, source_index)
     ranked = sorted(
         source_index.entries,
         key=lambda entry: (
             0 if entry.segment_id in required_ids else 1,
             -len(claim_terms & entry.terms),
+            -len(sentence_terms & entry.terms),
             entry.source_order,
         ),
     )
@@ -2881,6 +2891,7 @@ def verify_draft_once(
         try:
             bundles[claim.claim_id] = select_claim_evidence(
                 claim,
+                span_text=span_texts[claim.span_id],
                 source_index=source_index,
                 counter=runtime.counter,
                 max_tokens=config.evidence_tokens,
@@ -2967,13 +2978,27 @@ def verify_draft_once(
             failed_in_reassessment=failed_in_reassessment,
         )
 
-    def escalates(claim: Claim) -> bool:
-        """Escalate omitted cores before accepting a negative verdict."""
+    def examines_every_omitted_core(claim: Claim) -> bool:
+        """A contradiction, or a required core left out, needs every omitted core."""
         bundle = bundles[claim.claim_id]
         if required_segment_ids(claim, source_index) & set(bundle.selection.omitted_ids):
             return True
         return bool(bundle.selection.omitted_ids) and any(
             finding.verdict is ClaimVerdict.CONTRADICTED
+            for finding in findings_by_claim[claim.claim_id]
+        )
+
+    def escalates(claim: Claim) -> bool:
+        """Escalate omitted cores before accepting a negative verdict.
+
+        An insufficient verdict on incomplete evidence gets a bounded second
+        look (`second_look`), so a sentence is not removed only because its
+        support was left out of the first look.
+        """
+        if examines_every_omitted_core(claim):
+            return True
+        return bool(bundles[claim.claim_id].selection.omitted_ids) and any(
+            finding.verdict is ClaimVerdict.INSUFFICIENTLY_SUPPORTED
             for finding in findings_by_claim[claim.claim_id]
         )
 
@@ -3079,6 +3104,24 @@ def verify_draft_once(
     source_by_id = {entry.segment_id: entry.text for entry in source_index.entries}
     unresolved_escalations: set[str] = set()
 
+    def second_look(omitted: tuple[str, ...]) -> tuple[str, ...]:
+        """The best-ranked omitted cores that fit one more evidence budget.
+
+        `omitted` is in rank order. The first core is always taken, and the
+        rest are packed greedily as in `select_claim_evidence`, so the look
+        costs about one more first look whatever the source's length.
+        """
+        chosen: list[str] = []
+        for segment_id in omitted:
+            candidate = (*chosen, segment_id)
+            cost = runtime.counter.count("\n".join(
+                serialize_source_passage(SourcePassage(item, source_by_id[item]))
+                for item in candidate
+            ))
+            if not chosen or cost <= config.evidence_tokens:
+                chosen.append(segment_id)
+        return tuple(chosen)
+
     def verdict_after_unresolved_escalation(
         claim_id: str, verdict: ClaimVerdict
     ) -> ClaimVerdict:
@@ -3096,10 +3139,13 @@ def verify_draft_once(
             continue
         progress.phase("Escalating evidence")
         initial_bundle = bundles[claim.claim_id]
+        omitted = initial_bundle.selection.omitted_ids
+        looked = omitted if examines_every_omitted_core(claim) else second_look(omitted)
+        still_omitted = tuple(segment_id for segment_id in omitted if segment_id not in looked)
         extra_passages: list[SourcePassage] = []
         escalation_items = tuple(
             (claim, SourcePassage(segment_id, source_by_id[segment_id]))
-            for segment_id in initial_bundle.selection.omitted_ids
+            for segment_id in looked
         )
 
         def escalation_bundle(
@@ -3132,6 +3178,9 @@ def verify_draft_once(
                 runtime=runtime, max_output_tokens=config.output_reserve_tokens,
             )
 
+        initial_findings = list(findings_by_claim[claim.claim_id])
+        escalation_unusable = False
+        escalation_batches: tuple[tuple[tuple[Claim, SourcePassage], ...], ...] = ()
         try:
             escalation_batches = pack_work_items(
                 escalation_items,
@@ -3143,14 +3192,13 @@ def verify_draft_once(
                 config=config,
             )
         except VerificationCapacityError:
+            # An omitted core too large for one request leaves this claim on
+            # its first look, as an unusable escalation answer does.
             if not terminalize_errors:
                 raise
-            return classification_failure(
-                "classification_capacity_failed",
-                failed_phase=GenerationPhase.CLASSIFICATION,
-            )
-        initial_findings = list(findings_by_claim[claim.claim_id])
-        escalation_unusable = False
+            classification_diagnostics.append("escalation_capacity_failed")
+            unresolved_escalations.add(claim.claim_id)
+            escalation_unusable = True
         for batch in escalation_batches:
             extra_bundle = escalation_bundle(batch)
             request = build_classification_request(
@@ -3222,12 +3270,12 @@ def verify_draft_once(
                 claim_id=claim.claim_id,
                 selected_ids=tuple(passage.segment_id for passage in combined_passages),
                 examined_ids=tuple(passage.segment_id for passage in combined_passages),
-                omitted_ids=(),
+                omitted_ids=still_omitted,
                 token_cost=runtime.counter.count("\n".join(
                     serialize_source_passage(passage) for passage in combined_passages
                 )),
                 retrieval_method="lexical-overlap/1-escalated",
-                retrieval_complete=True,
+                retrieval_complete=not still_omitted,
             ),
             passages=combined_passages,
         )
@@ -3236,7 +3284,7 @@ def verify_draft_once(
             reduce_batch_findings(
                 claim.claim_id,
                 findings_by_claim[claim.claim_id],
-                retrieval_complete=True,
+                retrieval_complete=not still_omitted,
             )[0],
         )
 
@@ -3631,7 +3679,7 @@ def verify_and_repair(
     return coordinator.resolve(
         stage="verification",
         work_id=work_id,
-        prompt_version="verification/11",
+        prompt_version="verification/12",
         schema_version="verification/1",
         input_value={
             "source_id": source_id,
@@ -3684,7 +3732,7 @@ def _source_index_cache_identity(source_index: SourceLexicalIndex) -> dict[str, 
             for entry in source_index.entries
         ],
         "retrieval": {
-            "algorithm": "lexical-overlap-required/3",
+            "algorithm": _EVIDENCE_RETRIEVAL_METHOD,
             "term_normalization": "unicode-nfc-casefold/1",
             "passage_unit": "source-core/1",
         },
