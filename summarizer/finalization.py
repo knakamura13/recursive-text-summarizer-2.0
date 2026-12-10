@@ -3052,11 +3052,20 @@ def _finalize_summary(
         segments=audit_segments,
     )
     text = render_citations(final_text, citations) if include_citations else final_text
+    published = (
+        _published_sentences(final_text, verification_result, passages=passages)
+        if audit_path is not None
+        else None
+    )
     preservation = (
         _preservation(
             draft_sentences=outcome.draft_sentences,
             draft_words=outcome.draft_words,
-            published_sentences=_sentence_count(final_text),
+            # The audit's own sentences when it is written, so the record
+            # cannot disagree with them.
+            published_sentences=(
+                len(published) if published is not None else _sentence_count(final_text)
+            ),
             published_words=word_count(final_text),
             removed=outcome.removed,
         )
@@ -3088,14 +3097,12 @@ def _finalize_summary(
         publication=(
             AuditPublication(
                 kind=outcome.kind if outcome is not None else "editorial",
-                sentences=_published_sentences(
-                    final_text, verification_result, passages=passages
-                ),
+                sentences=published,
                 removed_sentences=outcome.removed if outcome is not None else (),
                 substitutions=outcome.substitutions if outcome is not None else (),
                 preservation=preservation,
             )
-            if audit_path is not None
+            if published is not None
             else None
         ),
         reliability_resume=reliability_resume,

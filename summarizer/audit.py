@@ -784,16 +784,20 @@ class AuditRemovedClaim(_AuditRecord):
         return _audit_closed_codes(value, allowed=CLAIM_DOWNGRADES, label="downgrades")
 
 
+RemovedVerdict = Literal[
+    "contradicted",
+    "insufficiently_supported",
+    "not_meaningfully_verifiable",
+    "unverified",
+    "unfinished",
+    "orphaned_reference",
+]
+REMOVED_VERDICTS: tuple[str, ...] = get_args(RemovedVerdict)
+
+
 class AuditRemovedSentence(_AuditRecord):
     text: str
-    verdict: Literal[
-        "contradicted",
-        "insufficiently_supported",
-        "not_meaningfully_verifiable",
-        "unverified",
-        "unfinished",
-        "orphaned_reference",
-    ]
+    verdict: RemovedVerdict
     reason: str
     # Absent in audits written before claims were recorded, and when the
     # sentence never reached claim assessment.
@@ -807,17 +811,6 @@ class AuditRemovedSentence(_AuditRecord):
         if not data.get("claims"):
             data.pop("claims", None)
         return data
-
-
-RemovedVerdict = Literal[
-    "contradicted",
-    "insufficiently_supported",
-    "not_meaningfully_verifiable",
-    "unverified",
-    "unfinished",
-    "orphaned_reference",
-]
-REMOVED_VERDICTS: tuple[str, ...] = get_args(RemovedVerdict)
 
 
 class AuditRemovedVerdictTotal(_AuditRecord):
