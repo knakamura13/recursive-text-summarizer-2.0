@@ -8,6 +8,7 @@ from summarizer.config import RetryPolicy
 from summarizer.providers.base import (
     GenerationRequest,
     GenerationResult,
+    PromptBudgetExceededError,
     ProviderAuthenticationError,
     ProviderConnectionError,
     ProviderRateLimitError,
@@ -193,6 +194,7 @@ def test_transient_attempts_use_closed_error_categories(
         ProviderAuthenticationError("unauthorized"),
         ProviderRequestError("invalid request"),
         ProviderResponseError("invalid response"),
+        PromptBudgetExceededError("prompt over budget"),
         ValueError("invalid configuration"),
     ],
 )

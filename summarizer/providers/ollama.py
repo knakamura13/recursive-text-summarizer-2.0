@@ -16,6 +16,7 @@ from summarizer.providers.base import (
     ProviderRateLimitError,
     ProviderRequestError,
     OutputLimitError,
+    PromptBudgetExceededError,
     ProviderResponseError,
     ProviderServerError,
     ProviderTimeoutError,
@@ -183,6 +184,10 @@ class OllamaProvider:
                 "Ollama response did not contain valid text"
             )
 
+        self._check_prompt_budget(
+            response, context_window=context_window, request=request
+        )
+
         model = getattr(response, "model", None) or request.model
         if not isinstance(model, str) or not model.strip():
             raise ProviderResponseError(
@@ -203,6 +208,53 @@ class OllamaProvider:
             raise ProviderResponseError(
                 "Ollama response contained invalid metadata"
             ) from error
+
+    @staticmethod
+    def _check_prompt_budget(
+        response: object,
+        *,
+        context_window: int | None,
+        request: GenerationRequest,
+    ) -> None:
+        """Fail when Ollama evaluated more prompt than the budget allows.
+
+        Ollama truncates an over-long prompt instead of rejecting it, and logs
+        that only at debug level. Every budgeted request reserves its output
+        allowance plus a safety margin, so its prompt holds at most
+        `num_ctx - num_predict` tokens. More than that means the token counter
+        undercounted for this model or the input was truncated.
+
+        Prompt caching reuses a KV prefix and can only lower
+        `prompt_eval_count`, never raise it, so a cache hit cannot trip this.
+        It may hide truncation on a cached request, which is acceptable here.
+        """
+        evaluated = getattr(response, "prompt_eval_count", None)
+        if (
+            context_window is None
+            or isinstance(evaluated, bool)
+            or not isinstance(evaluated, int)
+        ):
+            return
+        output = request.max_output_tokens
+        limit = context_window if output is None else context_window - output
+        if limit <= 0:
+            # An allowance that fills the window cannot have been budgeted,
+            # so only a prompt that fills the whole window proves a problem.
+            limit = context_window
+            output = None
+        if evaluated <= limit:
+            return
+        held = (
+            f"num_ctx {context_window:,}"
+            if output is None
+            else f"num_ctx {context_window:,} and num_predict {output:,}"
+        )
+        raise PromptBudgetExceededError(
+            f"Ollama evaluated {evaluated:,} prompt tokens, more than the "
+            f"{limit:,} a request with {held} can hold; the token count is "
+            "too low for this model or Ollama truncated the input. Check the "
+            "model's token counter, or set --context-window."
+        )
 
     def _get_client(self, timeout_seconds: float) -> Any:
         client = self._clients.get(timeout_seconds)

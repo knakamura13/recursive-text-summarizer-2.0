@@ -15,6 +15,7 @@ from summarizer.providers.base import (
     ProviderRateLimitError,
     ProviderRequestError,
     OutputLimitError,
+    PromptBudgetExceededError,
     ProviderResponseError,
     ProviderServerError,
     ProviderTimeoutError,
@@ -537,3 +538,85 @@ def test_preserves_response_whitespace_only_for_structured_requests() -> None:
     prose = _provider_for(client).generate(REQUEST)
 
     assert prose.text == "local summary"
+
+
+def _windowed_provider(count: object) -> OllamaProvider:
+    client = FakeClient(response(prompt_eval_count=count))
+    provider = OllamaProvider(client_factory=lambda **_kwargs: client)
+    provider.configure_context_window(REQUEST.model, 32_768, timeout_seconds=42)
+    return provider
+
+
+BUDGETED = replace(REQUEST, max_output_tokens=4_096)
+
+
+def test_prompt_within_the_budget_passes() -> None:
+    result = _windowed_provider(20_000).generate(BUDGETED)
+
+    assert result.input_tokens == 20_000
+
+
+def test_prompt_exactly_at_the_budget_passes() -> None:
+    result = _windowed_provider(32_768 - 4_096).generate(BUDGETED)
+
+    assert result.input_tokens == 28_672
+
+
+def test_prompt_over_the_budget_fails_with_the_numbers() -> None:
+    with pytest.raises(PromptBudgetExceededError) as caught:
+        _windowed_provider(28_673).generate(BUDGETED)
+
+    message = str(caught.value)
+    assert "28,673 prompt tokens" in message
+    assert "28,672" in message
+    assert "num_ctx 32,768" in message
+    assert "num_predict 4,096" in message
+    assert "--context-window" in message
+    assert not isinstance(caught.value, ProviderResponseError)
+
+
+def test_unknown_window_skips_the_check() -> None:
+    client = FakeClient(response(prompt_eval_count=10**9))
+    provider = OllamaProvider(client_factory=lambda **_kwargs: client)
+
+    assert provider.generate(BUDGETED).input_tokens == 10**9
+
+
+def test_without_an_output_limit_only_a_full_window_fails() -> None:
+    assert _windowed_provider(32_768).generate(REQUEST).input_tokens == 32_768
+    with pytest.raises(PromptBudgetExceededError) as caught:
+        _windowed_provider(32_769).generate(REQUEST)
+    assert "num_predict" not in str(caught.value)
+
+
+def test_an_output_limit_filling_the_window_falls_back_to_the_window() -> None:
+    request = replace(REQUEST, max_output_tokens=32_768)
+
+    assert _windowed_provider(30_000).generate(request).input_tokens == 30_000
+    with pytest.raises(PromptBudgetExceededError):
+        _windowed_provider(32_769).generate(request)
+
+
+@pytest.mark.parametrize("count", [None, True])
+def test_missing_or_invalid_prompt_count_skips_the_check(count: object) -> None:
+    client = FakeClient(response(prompt_eval_count=count))
+    provider = OllamaProvider(client_factory=lambda **_kwargs: client)
+    provider.configure_context_window(REQUEST.model, 32_768, timeout_seconds=42)
+    result = provider.generate(BUDGETED)
+
+    assert result.model == "gemma3:4b-q4_K_M"
+
+
+def test_missing_prompt_count_attribute_skips_the_check() -> None:
+    reply = response()
+    del reply.prompt_eval_count
+    client = FakeClient(reply)
+    provider = OllamaProvider(client_factory=lambda **_kwargs: client)
+    provider.configure_context_window(REQUEST.model, 32_768, timeout_seconds=42)
+
+    assert provider.generate(BUDGETED).input_tokens is None
+
+
+def test_a_cached_low_prompt_count_passes() -> None:
+    # A KV prefix hit evaluates only the new tokens, so the count is far lower.
+    assert _windowed_provider(37).generate(BUDGETED).input_tokens == 37
