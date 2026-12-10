@@ -2077,6 +2077,71 @@ def _corrected_request(
     return corrected
 
 
+@dataclass(frozen=True)
+class _ClaimAnswer:
+    """One claim's findings after at most one corrected re-ask."""
+
+    findings: tuple[BatchFinding, ...] | None
+    generation: GenerationResult
+    lenient: bool = False
+    error: VerificationResponseError | None = None
+
+
+def _ask_claim(
+    request: GenerationRequest,
+    *,
+    claim: Claim,
+    selected: Mapping[str, Mapping[str, str]],
+    runtime: VerificationRuntime,
+    config: VerificationConfig,
+    before_call: Callable[[bool], None],
+    record: Callable[[GenerationResult], None],
+) -> _ClaimAnswer:
+    """Ask for one claim's findings, re-asking once with a correction note.
+
+    A correction that no longer fits the request capacity makes the first
+    answer the last, as in `_resolve_work`. The last answer, when rejected only
+    for a quote missing from its evidence, takes its lenient reading. Any other
+    rejected answer leaves the claim without findings. Provider errors
+    propagate.
+    """
+    retry = False
+    while True:
+        before_call(retry)
+        generation = runtime.provider.generate(request)
+        record(generation)
+        try:
+            return _ClaimAnswer(
+                parse_claim_findings(generation.text, claims=(claim,), selected=selected),
+                generation,
+            )
+        except VerificationResponseError as error:
+            if not retry:
+                retry = True
+                try:
+                    request = _corrected_request(
+                        request, error, phase=GenerationPhase.CLASSIFICATION,
+                        runtime=runtime, config=config,
+                    )
+                except VerificationCapacityError:
+                    pass
+                else:
+                    continue
+            if str(error) == "claim-verification: quote not in evidence":
+                try:
+                    findings = parse_claim_findings(
+                        generation.text,
+                        claims=(claim,),
+                        selected=selected,
+                        downgrade_invalid_quotes=True,
+                    )
+                except VerificationResponseError:
+                    pass
+                else:
+                    return _ClaimAnswer(findings, generation, lenient=True)
+            return _ClaimAnswer(None, generation, error=error)
+
+
 def parse_claim_anchors(
     text: str,
     *,
@@ -3098,62 +3163,37 @@ def verify_draft_once(
                     for passage in extra_bundle.passages
                 }
             }
-            parsed: tuple[BatchFinding, ...] | None = None
-            for attempt in range(2):
-                if attempt:
-                    progress.raise_if_stopped("before re-asking evidence escalation")
-                else:
-                    progress.raise_if_stopped("before evidence escalation")
-                try:
-                    generation = runtime.provider.generate(request)
-                except (ProviderError, VerificationResponseError):
-                    if not terminalize_errors:
-                        raise
-                    return classification_failure(
-                        "classification_provider_failed",
-                        failed_phase=GenerationPhase.CLASSIFICATION,
-                    )
-                generations.append(generation)
-                try:
-                    parsed = parse_claim_findings(
-                        generation.text, claims=(claim,), selected=selected,
-                    )
-                except VerificationResponseError as error:
-                    if attempt == 0:
-                        try:
-                            request = _corrected_request(
-                                request, error, phase=GenerationPhase.CLASSIFICATION,
-                                runtime=runtime, config=config,
-                            )
-                        except VerificationCapacityError:
-                            if not terminalize_errors:
-                                raise
-                            return classification_failure(
-                                "classification_capacity_failed",
-                                failed_phase=GenerationPhase.CLASSIFICATION,
-                            )
-                        continue
-                    if str(error) == "claim-verification: quote not in evidence":
-                        try:
-                            parsed = parse_claim_findings(
-                                generation.text,
-                                claims=(claim,),
-                                selected=selected,
-                                downgrade_invalid_quotes=True,
-                            )
-                        except VerificationResponseError:
-                            parsed = None
-                        else:
-                            classification_diagnostics.append(
-                                "invalid_evidence_quotes_downgraded"
-                            )
-                        break
-                    if not terminalize_errors:
-                        raise
-                    parsed = None
-                    break
-                else:
-                    break
+            try:
+                answer = _ask_claim(
+                    request,
+                    claim=claim,
+                    selected=selected,
+                    runtime=runtime,
+                    config=config,
+                    before_call=lambda retry: progress.raise_if_stopped(
+                        "before re-asking evidence escalation"
+                        if retry
+                        else "before evidence escalation"
+                    ),
+                    record=generations.append,
+                )
+            except (ProviderError, VerificationResponseError):
+                if not terminalize_errors:
+                    raise
+                return classification_failure(
+                    "classification_provider_failed",
+                    failed_phase=GenerationPhase.CLASSIFICATION,
+                )
+            parsed = answer.findings
+            generation = answer.generation
+            if answer.lenient:
+                classification_diagnostics.append("invalid_evidence_quotes_downgraded")
+            if (
+                answer.error is not None
+                and not terminalize_errors
+                and str(answer.error) != "claim-verification: quote not in evidence"
+            ):
+                raise answer.error
             if parsed is None:
                 findings_by_claim[claim.claim_id] = list(initial_findings)
                 classification_diagnostics.append("escalation_classification_failed")
@@ -3246,54 +3286,35 @@ def verify_draft_once(
         selected = {
             claim.claim_id: {passage.segment_id: passage.text for passage in bundle.passages}
         }
-        parsed: tuple[BatchFinding, ...] | None = None
-        generation: GenerationResult | None = None
-        for attempt in range(2):
-            progress.raise_if_stopped(
-                "before re-asking claim reassessment" if attempt else "before claim reassessment"
-            )
-            try:
-                generation = runtime.provider.generate(request)
-            except (ProviderError, VerificationResponseError):
-                if not terminalize_errors:
-                    raise
-                return classification_failure(
-                    "classification_provider_failed",
-                    failed_phase=GenerationPhase.CLASSIFICATION,
-                    failed_in_reassessment=True,
-                )
+        def record_reassessment(generation: GenerationResult) -> None:
             generations.append(generation)
             reassessment_positions.add(len(generations) - 1)
-            try:
-                parsed = parse_claim_findings(
-                    generation.text, claims=(claim,), selected=selected,
-                )
-            except VerificationResponseError as error:
-                if attempt == 0:
-                    try:
-                        request = _corrected_request(
-                            request, error, phase=GenerationPhase.CLASSIFICATION,
-                            runtime=runtime, config=config,
-                        )
-                    except VerificationCapacityError:
-                        break
-                    continue
-                if str(error) == "claim-verification: quote not in evidence":
-                    try:
-                        parsed = parse_claim_findings(
-                            generation.text,
-                            claims=(claim,),
-                            selected=selected,
-                            downgrade_invalid_quotes=True,
-                        )
-                    except VerificationResponseError:
-                        parsed = None
-                    else:
-                        classification_diagnostics.append(
-                            "invalid_evidence_quotes_downgraded"
-                        )
-            break
-        if parsed is None or generation is None:
+
+        try:
+            answer = _ask_claim(
+                request,
+                claim=claim,
+                selected=selected,
+                runtime=runtime,
+                config=config,
+                before_call=lambda retry: progress.raise_if_stopped(
+                    "before re-asking claim reassessment" if retry else "before claim reassessment"
+                ),
+                record=record_reassessment,
+            )
+        except (ProviderError, VerificationResponseError):
+            if not terminalize_errors:
+                raise
+            return classification_failure(
+                "classification_provider_failed",
+                failed_phase=GenerationPhase.CLASSIFICATION,
+                failed_in_reassessment=True,
+            )
+        parsed = answer.findings
+        generation = answer.generation
+        if answer.lenient:
+            classification_diagnostics.append("invalid_evidence_quotes_downgraded")
+        if parsed is None:
             classification_diagnostics.append("reassessment_failed")
             claim_progress.completed(claim.claim_id, original_verdict)
             continue
