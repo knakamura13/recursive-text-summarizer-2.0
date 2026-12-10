@@ -143,7 +143,7 @@ Format restriction can hurt content quality, mainly through the format-requestin
 
 ## Verification log (2026-12-10)
 
-Download directory: /tmp/claude-0/s/387785608233/scratchpad/fetch-grounding/ (PDFs read with pdftotext; nothing executed). Fetched by curl through the proxy unless noted.
+Downloads went to a local scratch directory (PDFs read with pdftotext; nothing executed). Fetched by curl through the proxy unless noted.
 
 ### Sources fetched and what was confirmed
 - arXiv PDFs and abstract pages: 2512.03503 (v3; Tables 4-12, abstract, Sec. 5; Findings of ACL 2026 via ACL page), 2506.06589 (abstract, Tables 2-3, App. A.1), 2512.17179 (abstract, Table 1), 2512.05387 (abstract, Table 3), 2409.02897 (abstract, Tables 2-3, Sec. 2.4, 4.2.1), 2305.14739 (Table 2), 2312.14335 (FLOPs formula, speed), 2408.02442 (Tables 1-2), 2604.03616 (abstract, Table 2), 2501.11273 (v1 and latest), 2502.00977 (abstract, Tables 2-3), 2411.17375 (abstract), 2404.03381 (abstract, Tables 2-3), 2305.14627 (abstract only), 2309.04269 (Table 3), 2305.14835, 2511.15719, 2606.08000, 2601.04212, 2409.18618, 2604.23113, 2603.10494, 2505.16483, 2506.15925, 2604.16686, 2508.17670, 2501.01059, 2310.14981, 2501.10868, 2604.01432, 2601.08472, 2508.13798, 2407.15021, 2506.11440, 2611.19343, 2606.08969, 2611.25539, 2606.09376, 2609.31382.

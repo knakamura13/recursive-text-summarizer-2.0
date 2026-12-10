@@ -133,7 +133,7 @@ Published practice is claim-level unsupported rate, validated against a human-la
 
 ## Verification log (2026-12-10)
 
-All fetches by curl through the proxy into `/tmp/claude-0/s/387785608233/scratchpad/fetch-evaluation/` (data only, parsed with `python3 -I` and pdftotext).
+All fetches by curl through the proxy into a local scratch directory (data only, parsed with `python3 -I` and pdftotext).
 
 ### Sources fetched
 - arXiv abstract pages: 2611.37292, 2609.33343, 2605.08462, 2604.23178, 2501.03200, 2505.04847, 2407.04969, 2410.23609, 2505.15291, 2407.06501, 2506.00549, 2512.10791, 2512.20628, 2602.07673, 2410.13210, 2410.12222, 2407.00908, 2309.09369, 2407.01370, 2406.12319, 2410.21819, 2604.22891, 2607.08535, 2609.22603, 2612.10210, 2609.00241, 2501.00097, 2611.19343, 2611.06812 (https://arxiv.org/abs/<ID>). Full-text PDFs read: https://arxiv.org/pdf/ for 2611.37292, 2501.03200, 2505.04847, 2407.04969, 2410.23609, 2505.15291, 2407.06501, 2506.00549, 2512.10791, 2602.07673, 2410.13210, 2410.12222, 2407.00908, 2605.08462, 2609.22603, 2407.01370, 2309.09369, 2410.21819, and https://arxiv.org/html/2404.01261.

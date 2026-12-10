@@ -175,7 +175,7 @@ Found via OpenAlex "cites" lookups for CAHM (26 citing works at time of query) a
 
 ## Verification log (2026-12-10)
 
-All fetches used curl through the proxy into /tmp/claude-0/s/387785608233/scratchpad/fetch-architectures/ (PDFs read with pdftotext; Python helpers run with `python3 -I` from a different directory). No downloaded file was executed.
+All fetches used curl through the proxy into a local scratch directory (PDFs read with pdftotext; Python helpers run with `python3 -I` from a different directory). No downloaded file was executed.
 
 ### Sources fetched
 - arXiv abs and PDF: 2502.00977 (CAHM), 2310.00785 (BooookScore), 2410.23609 (Wan et al.), 2406.02818 (CoA), 2509.20900 (SUMMQ), 2504.09071 (plan-guided), 2511.01807 (Plan-and-Write), 2502.06617 (Pratapa and Mitamura), 2408.07055 (LongWriter), 2410.09342 (LLMxMapReduce V1), 2504.05732 (V2), 2510.10890 (V3), 2506.05690 (GraphRAG-Bench), 2502.19103 (LongEval), 2502.11371 (Han et al.), 2401.18059 (RAPTOR), 2404.16130 (GraphRAG), 2410.05779 (LightRAG), 2404.01261 (FABLES), 2601.01768, 2505.15291, 2512.17179, 2607.10390, 2602.09821 (opened only, not used) via https://arxiv.org/abs/<id> and https://arxiv.org/pdf/<id>.
