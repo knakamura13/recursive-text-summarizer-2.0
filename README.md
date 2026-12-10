@@ -110,6 +110,10 @@ python main.py --dry-run
 
 For `--provider openrouter` the dry run also prints the provider, model, pinned upstream, where the context window came from, and whether token counts are estimates. It stays offline, so the window is the explicit `--context-window` or an assumed value; only a real run reads OpenRouter's model listing.
 
+`--target-ratio R` sets the target to the source's word count times `R`, rounded and at least 1, counting words as the length band does (whitespace-separated). It is resolved once the source is read, so a `--resume` run with the same source and ratio resolves to the same target and matches its descriptor. The dry run prints the resolved `Target words` and the ratio. The run descriptor records `target_ratio` only when the option is used.
+
+`--verifier-provider`, `--verifier-model`, `--verifier-host` and `--verifier-context-window` run `--verify` on a different model, and each requires `--verify`. The verifier is built like the main provider (same retry policy and timeout), and its context window is resolved the same way: the explicit value, else what the provider reports, else the known model table, else an assumed window that stderr flags. A verifier whose window minus the verification output reserve and safety margin is below the verification request budget (8192 tokens) fails before any request. An OpenRouter verifier inherits a pinned `--openrouter-upstream`. The dry run prints the verifier provider, model, token-count kind and window without contacting any provider, and the audit records which verifier ran.
+
 An explicit-source example is:
 
 ```sh
@@ -154,10 +158,15 @@ Run `python main.py --help` for parser-generated help. The complete options are:
 | `--safety-margin-fraction FRACTION`              | `0.02`                   | Fractional safety margin; the larger margin applies.                                                                                   |
 | `--max-direct-tokens TOKENS`                     | unset                    | Optional direct-path cap used by `auto`.                                                                                               |
 | `--target-words N`                               | `300`                    | Target size for final editorial writing.                                                                                               |
+| `--target-ratio R`                               | unset                    | Target size as `R` times the source's word count (`0 < R <= 1`); excludes `--target-words`.                                            |
 | `--chunk-tokens TOKENS`                          | unset                    | Maximum leaf segment tokens; unset uses measured hierarchical capacity.                                                                |
 | `--overlap-tokens TOKENS`                        | `0`                      | Context overlap around adjacent segment cores.                                                                                         |
 | `--max-merge-children N`                         | unset                    | Optional upper bound on children per merge.                                                                                            |
 | `--verify`                                       | off                      | Verify final-draft claims against bounded source evidence.                                                                             |
+| `--verifier-provider {openai,ollama,openrouter,llamacpp}` | `--provider`             | With `--verify`, run verification on another provider. Needs `--verifier-model` unless it equals `--provider`.                         |
+| `--verifier-model MODEL`                         | `--model`                | With `--verify`, the model that verifies; same naming rules as `--model`.                                                              |
+| `--verifier-host URL`                            | main host option         | With `--verify` and an `ollama` or `llamacpp` verifier, the server for verification requests.                                          |
+| `--verifier-context-window TOKENS`               | unset                    | With `--verify`, the verifier's total context window; otherwise the provider's report, the model table, or an assumed value.           |
 | `--max-repair-passes N`                          | `1`                      | Maximum verification repair passes (`0` disables repairs while verification remains enabled).                                          |
 | `--citations`                                    | off                      | Append a deterministic, source-ordered `Sources:` list.                                                                                |
 | `--audit PATH`                                   | unset                    | Write validated audit JSON (`audit/2`, `audit/3` with direct-run reliability metadata, or `audit/4` for hierarchical merge grounding). |

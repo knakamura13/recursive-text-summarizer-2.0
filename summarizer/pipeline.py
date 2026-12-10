@@ -82,6 +82,9 @@ from summarizer.verification import VerificationConfig, VerificationRuntime
 @dataclass(frozen=True)
 class PipelineConfig:
     target_words: int = 300
+    # The fraction of the source's word count that resolved target_words, kept
+    # so a resumed run is matched against the same request; None when unused.
+    target_ratio: float | None = None
     segmentation: SegmentationConfig | None = None
     max_merge_children: int | None = None
     include_citations: bool = False
@@ -102,6 +105,8 @@ class PipelineConfig:
     def __post_init__(self) -> None:
         if self.target_words <= 0:
             raise ValueError("target_words must be positive")
+        if self.target_ratio is not None and not 0 < self.target_ratio <= 1:
+            raise ValueError("target_ratio must be greater than 0 and at most 1")
         if self.verification_runtime is not None and not self.verification.enabled:
             raise ValueError("verification runtime requires enabled verification")
 
@@ -448,6 +453,12 @@ def run_pipeline(
             "include_citations": config.include_citations,
             "verification": asdict(config.verification),
             "max_in_flight": config.reliability.max_in_flight,
+            # Absent when unset, so a run without a ratio keeps its descriptor.
+            **(
+                {"target_ratio": config.target_ratio}
+                if config.target_ratio is not None
+                else {}
+            ),
         },
         "verification_runtime": verification_runtime_descriptor,
     }

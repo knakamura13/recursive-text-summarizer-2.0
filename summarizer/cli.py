@@ -6,7 +6,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, replace
 from pathlib import Path
 
-from summarizer.budget import BudgetReport, select_strategy
+from summarizer.budget import BudgetReport, resolve_context_window, select_strategy
 from summarizer.config import (
     AppConfig,
     CacheConfig,
@@ -19,6 +19,7 @@ from summarizer.finalization import (
     PublicationError,
     _atomic_replace,
 )
+from summarizer.compression import word_count
 from summarizer.ingestion import read_source
 from summarizer.pipeline import PipelineConfig, run_pipeline
 from summarizer.providers.base import ContextWindowProvider, ModelProvider, ProviderError
@@ -31,7 +32,15 @@ from summarizer.runtime.observers import ItemFailedError
 from summarizer.sections import SectionOutline, build_section_tree
 from summarizer.segmentation import SegmentationConfig, detect_markdown_headings
 from summarizer.tokenization import TokenCounter, estimate_notice, resolve_token_counter
-from summarizer.verification import VerificationConfig
+from summarizer.verification import VerificationConfig, VerificationRuntime
+
+
+@dataclass(frozen=True)
+class VerifierSpec:
+    """A separate verifier model chosen on the command line."""
+
+    app: AppConfig
+    context_window: int | None = None
 
 
 @dataclass(frozen=True)
@@ -42,9 +51,12 @@ class ParsedConfig:
     pipeline: PipelineConfig
     dry_run: bool = False
     preserve_sections: bool = False
+    verifier: VerifierSpec | None = None
 
 
 DEFAULT_MODEL = "gpt-4o-mini"
+
+DEFAULT_TARGET_WORDS = 300
 
 NO_HEADINGS_NOTICE = (
     "This document has no headings, so it was summarized without preserving sections."
@@ -112,7 +124,21 @@ def _parser() -> argparse.ArgumentParser:
     parser.add_argument("--max-retries", type=int, default=5)
     parser.add_argument("--dry-run", action="store_true")
     parser.add_argument("--preserve-sections", action="store_true")
-    parser.add_argument("--target-words", type=int, default=300)
+    parser.add_argument(
+        "--target-words",
+        type=int,
+        default=None,
+        help=f"target summary size in words; defaults to {DEFAULT_TARGET_WORDS}",
+    )
+    parser.add_argument(
+        "--target-ratio",
+        type=float,
+        default=None,
+        help=(
+            "target summary size as a fraction of the source's word count, "
+            "greater than 0 and at most 1; excludes --target-words"
+        ),
+    )
     parser.add_argument(
         "--chunk-tokens",
         type=int,
@@ -127,6 +153,34 @@ def _parser() -> argparse.ArgumentParser:
     )
     parser.add_argument("--max-merge-children", type=int, default=None)
     parser.add_argument("--verify", action="store_true")
+    parser.add_argument(
+        "--verifier-provider",
+        choices=("openai", "ollama", "openrouter", "llamacpp"),
+        default=None,
+        help="with --verify, run verification on this provider instead of --provider",
+    )
+    parser.add_argument(
+        "--verifier-model",
+        default=None,
+        help=(
+            "with --verify, the model that verifies; required when "
+            "--verifier-provider differs from --provider"
+        ),
+    )
+    parser.add_argument(
+        "--verifier-host",
+        default=None,
+        help=(
+            "with a verifier on ollama or llamacpp, the server to send "
+            "verification requests to; defaults to the main host option"
+        ),
+    )
+    parser.add_argument(
+        "--verifier-context-window",
+        type=int,
+        default=None,
+        help="the verifier model's total context size in tokens",
+    )
     parser.add_argument("--strict-numbers", action="store_true")
     parser.add_argument("--strict-names", action="store_true")
     parser.add_argument("--max-repair-passes", type=int, default=1)
@@ -193,10 +247,63 @@ def _conflicts_with_cache(path: Path, cache_root: Path) -> bool:
     return path == cache_root or cache_root in path.parents or path in cache_root.parents
 
 
+def _parse_verifier(args: argparse.Namespace, app: AppConfig) -> VerifierSpec | None:
+    given = [
+        flag
+        for flag, value in (
+            ("--verifier-provider", args.verifier_provider),
+            ("--verifier-model", args.verifier_model),
+            ("--verifier-host", args.verifier_host),
+            ("--verifier-context-window", args.verifier_context_window),
+        )
+        if value is not None
+    ]
+    if not given:
+        return None
+    if not args.verify:
+        raise ValueError(f"{given[0]} requires --verify")
+    provider = args.verifier_provider or app.provider
+    if args.verifier_model is not None:
+        model = args.verifier_model
+    elif provider != app.provider:
+        raise ValueError(
+            "--verifier-model is required when --verifier-provider differs from --provider"
+        )
+    else:
+        model = app.model
+    if args.verifier_host is not None and provider not in ("ollama", "llamacpp"):
+        raise ValueError("--verifier-host is only valid with a verifier on ollama or llamacpp")
+    if args.verifier_context_window is not None and args.verifier_context_window <= 0:
+        raise ValueError("--verifier-context-window must be positive")
+    ollama_host = ""
+    llamacpp_host = ""
+    if provider == "ollama":
+        ollama_host = args.verifier_host or args.ollama_host
+    elif provider == "llamacpp":
+        llamacpp_host = args.verifier_host or args.llamacpp_host
+    # A pin on the main OpenRouter run keeps applying to an OpenRouter verifier.
+    upstream = app.openrouter_upstream if provider == "openrouter" else ""
+    verifier_app = replace(
+        app,
+        model=model,
+        provider=provider,
+        ollama_host=ollama_host,
+        llamacpp_host=llamacpp_host,
+        openrouter_upstream=upstream,
+    )
+    return VerifierSpec(app=verifier_app, context_window=args.verifier_context_window)
+
+
 def parse_args(argv: list[str] | None = None) -> ParsedConfig:
     parser = _parser()
     args = parser.parse_args(argv)
     try:
+        if args.target_ratio is not None:
+            if args.target_words is not None:
+                raise ValueError("--target-ratio and --target-words cannot be used together")
+            if not 0 < args.target_ratio <= 1:
+                raise ValueError("--target-ratio must be greater than 0 and at most 1")
+        target_words = DEFAULT_TARGET_WORDS if args.target_words is None else args.target_words
         if args.model is None:
             if args.provider == "openrouter":
                 # The default is an OpenAI name, which OpenRouter would take
@@ -215,6 +322,7 @@ def parse_args(argv: list[str] | None = None) -> ParsedConfig:
             openrouter_upstream=args.openrouter_upstream,
             llamacpp_host=args.llamacpp_host if args.provider == "llamacpp" else "",
         )
+        verifier = _parse_verifier(args, app)
         retry = RetryPolicy(max_attempts=args.max_retries)
         strategy = StrategyConfig(
             strategy=args.strategy,
@@ -272,7 +380,8 @@ def parse_args(argv: list[str] | None = None) -> ParsedConfig:
         ):
             raise ValueError("cache directory must not overlap input, output, or audit paths")
         pipeline = PipelineConfig(
-            target_words=args.target_words,
+            target_words=target_words,
+            target_ratio=args.target_ratio,
             segmentation=segmentation,
             max_merge_children=args.max_merge_children,
             include_citations=args.citations,
@@ -288,6 +397,7 @@ def parse_args(argv: list[str] | None = None) -> ParsedConfig:
             pipeline=pipeline,
             dry_run=args.dry_run,
             preserve_sections=args.preserve_sections,
+            verifier=verifier,
         )
     except ValueError as error:
         parser.error(str(error))
@@ -367,6 +477,61 @@ def _report_request_count(provider: object) -> None:
         print(f"OpenRouter chat requests: {count}", file=sys.stderr)
 
 
+def resolve_target_ratio(text: str, ratio: float) -> int:
+    """The target size in words for a ratio of the source's word count.
+
+    Words are counted with the function the pipeline's length band uses.
+    """
+    return max(1, round(word_count(text) * ratio))
+
+
+def _verifier_window(
+    spec: VerifierSpec, provider: object | None, timeout_seconds: float
+) -> tuple[int, bool]:
+    """The verifier's window and whether it is only assumed.
+
+    Resolved as the main window is: an explicit value, else what the provider
+    reports (only when one is supplied; a dry run supplies none), else the
+    known model table, else the assumed window.
+    """
+    explicit = spec.context_window
+    if provider is not None and isinstance(provider, ContextWindowProvider):
+        configured = provider.configure_context_window(
+            spec.app.model, explicit, timeout_seconds=timeout_seconds
+        )
+        if configured is not None:
+            explicit = configured
+    window = resolve_context_window(
+        provider=spec.app.provider, model=spec.app.model, explicit=explicit
+    )
+    return window.tokens, window.assumed
+
+
+def _require_verifier_capacity(
+    window: int, verification: VerificationConfig
+) -> None:
+    capacity = window - verification.output_reserve_tokens - verification.safety_margin_tokens
+    if capacity < verification.request_tokens:
+        raise ValueError(
+            f"the verifier's context window of {window} tokens cannot hold a verification "
+            f"request: {window} - output reserve {verification.output_reserve_tokens} - "
+            f"safety margin {verification.safety_margin_tokens} = {capacity}, below the "
+            f"request budget of {verification.request_tokens}; use a larger model or pass "
+            "--verifier-context-window"
+        )
+
+
+def _report_verifier_dry_run(
+    spec: VerifierSpec, counter: TokenCounter, window: int, assumed: bool
+) -> None:
+    print(f"Verifier provider: {spec.app.provider}")
+    print(f"Verifier model: {spec.app.model}")
+    kind = "exact" if counter.exact else "estimate"
+    print(f"Verifier token counts: {kind} ({counter.identity})")
+    source = "assumed" if assumed else "explicit or known"
+    print(f"Verifier context window: {window} tokens ({source})")
+
+
 def main(
     argv: list[str] | None = None,
     *,
@@ -382,6 +547,11 @@ def main(
         if notice is not None:
             print(notice, file=sys.stderr)
         pipeline_config = config.pipeline
+        if pipeline_config.target_ratio is not None:
+            pipeline_config = replace(
+                pipeline_config,
+                target_words=resolve_target_ratio(document.text, pipeline_config.target_ratio),
+            )
         outline: SectionOutline | None = None
         if config.preserve_sections:
             headings = tuple(detect_markdown_headings(document.text))
@@ -390,6 +560,12 @@ def main(
                 pipeline_config = replace(pipeline_config, sections=outline)
             else:
                 print(NO_HEADINGS_NOTICE, file=sys.stderr)
+        verifier_counter: TokenCounter | None = None
+        if config.verifier is not None:
+            verifier_counter = counter_factory(config.verifier.app)
+            notice = estimate_notice(verifier_counter)
+            if notice is not None:
+                print(notice, file=sys.stderr)
         if config.dry_run:
             report = select_strategy(
                 document,
@@ -399,6 +575,19 @@ def main(
                 config=config.strategy,
             )
             _report_dry_run(report)
+            if pipeline_config.target_ratio is not None:
+                print(
+                    f"Target words: {pipeline_config.target_words} "
+                    f"(ratio {pipeline_config.target_ratio:g} of "
+                    f"{word_count(document.text)} words)"
+                )
+            if config.verifier is not None and verifier_counter is not None:
+                window, assumed = _verifier_window(
+                    config.verifier, None, config.app.timeout_seconds
+                )
+                _report_verifier_dry_run(config.verifier, verifier_counter, window, assumed)
+                if not assumed:
+                    _require_verifier_capacity(window, config.pipeline.verification)
             if config.app.provider == "openrouter":
                 _report_openrouter_dry_run(
                     config.app,
@@ -410,7 +599,7 @@ def main(
                 tree = build_section_tree(
                     document.text,
                     outline.headings,
-                    target_words=config.pipeline.target_words,
+                    target_words=pipeline_config.target_words,
                 )
                 print(f"Sections: {len(tree.nodes)}")
             return 0
@@ -427,6 +616,30 @@ def main(
             if config.app.provider == "openrouter":
                 _report_openrouter_run(config.app, raw_provider, counter, context_window)
         provider = RetryingProvider(raw_provider, config.retry)
+        if config.verifier is not None:
+            assert verifier_counter is not None
+            raw_verifier = provider_factory(config.verifier.app)
+            window, assumed = _verifier_window(
+                config.verifier, raw_verifier, config.app.timeout_seconds
+            )
+            if assumed:
+                print(
+                    "Verifier context window is assumed; "
+                    "pass --verifier-context-window to set it.",
+                    file=sys.stderr,
+                )
+            _require_verifier_capacity(window, config.pipeline.verification)
+            pipeline_config = replace(
+                pipeline_config,
+                verification_runtime=VerificationRuntime(
+                    provider=RetryingProvider(raw_verifier, config.retry),
+                    counter=verifier_counter,
+                    model=config.verifier.app.model,
+                    timeout_seconds=config.app.timeout_seconds,
+                    context_window_tokens=window,
+                    provider_identity=config.verifier.app.provider,
+                ),
+            )
         result = run_pipeline(
             document,
             provider,
