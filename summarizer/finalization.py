@@ -62,10 +62,12 @@ from summarizer.audit import (
     MAX_HEADING_LEVEL,
     AuditArtifact,
     AuditHeading,
+    AuditPreservation,
     AuditPublication,
     AuditPublishedSentence,
     AuditRemovedClaim,
     AuditRemovedSentence,
+    AuditRemovedVerdictTotal,
     AuditSection,
     AuditSectionCitation,
     AuditSectionPublication,
@@ -75,8 +77,10 @@ from summarizer.audit import (
     AuditUnresolvedSentence,
     Citation,
     PublicationKind,
+    REMOVED_VERDICTS,
     SectionStatus,
     build_audit_artifact,
+    removed_verdict_totals,
     citation_provenance_for_summary,
     render_citations,
     resolve_citations,
@@ -220,6 +224,8 @@ class FinalizationResult:
     text: str
     citations: tuple[Citation, ...]
     audit: AuditArtifact | None
+    # Set whenever verification ran, whether or not an audit was written.
+    preservation: AuditPreservation | None = None
 
 
 class FinalizationVerificationError(RuntimeError):
@@ -1580,6 +1586,83 @@ def _build_audit(
     return artifact
 
 
+def _sentence_count(text: str) -> int:
+    """The sentences of `text`, split as the audit's published sentences are."""
+    if not text.strip():
+        return 0
+    return sum(1 for span in split_draft_spans(text, pass_index=1) if span.text.strip())
+
+
+def _preservation(
+    *,
+    draft_sentences: int,
+    draft_words: int,
+    published_sentences: int,
+    published_words: int,
+    removed: Sequence[AuditRemovedSentence],
+    unresolved: Sequence[AuditUnresolvedSentence] | None = None,
+) -> AuditPreservation:
+    """What verification kept of a draft, counted with the pipeline's `word_count`.
+
+    Draft words are those of the draft as it entered the first verification
+    pass; repairs rewrite sentences, so they need not equal published plus
+    removed words. `unresolved` is None where the record lists no unresolved
+    sentences.
+    """
+    return AuditPreservation(
+        draft_sentences=draft_sentences,
+        draft_words=draft_words,
+        published_sentences=published_sentences,
+        published_words=published_words,
+        removed_sentences=len(removed),
+        removed_words=sum(word_count(item.text) for item in removed),
+        removed_by_verdict=removed_verdict_totals(removed),
+        unresolved_sentences=len(unresolved) if unresolved else None,
+        unresolved_words=(
+            sum(word_count(item.text) for item in unresolved) if unresolved else None
+        ),
+    )
+
+
+def _assembled_preservation(
+    publications: Sequence[SectionPublication], sentences: int
+) -> AuditPreservation | None:
+    """The sum of the sections' records, or None when no section's draft was verified."""
+    records = [item.preservation for item in publications if item.preservation is not None]
+    if not records:
+        return None
+    unresolved = any(item.unresolved_sentences for item in records)
+    return AuditPreservation(
+        draft_sentences=sum(item.draft_sentences for item in records),
+        draft_words=sum(item.draft_words for item in records),
+        published_sentences=sentences,
+        published_words=sum(item.published_words for item in records),
+        removed_sentences=sum(item.removed_sentences for item in records),
+        removed_words=sum(item.removed_words for item in records),
+        removed_by_verdict=_summed_verdicts(records),
+        unresolved_sentences=(
+            sum(item.unresolved_sentences or 0 for item in records) if unresolved else None
+        ),
+        unresolved_words=(
+            sum(item.unresolved_words or 0 for item in records) if unresolved else None
+        ),
+    )
+
+
+def _summed_verdicts(records: Sequence[AuditPreservation]) -> tuple[AuditRemovedVerdictTotal, ...]:
+    sentences: dict[str, int] = {}
+    words: dict[str, int] = {}
+    for record in records:
+        for item in record.removed_by_verdict:
+            sentences[item.verdict] = sentences.get(item.verdict, 0) + item.sentences
+            words[item.verdict] = words.get(item.verdict, 0) + item.words
+    return tuple(
+        AuditRemovedVerdictTotal(verdict=verdict, sentences=sentences[verdict], words=words[verdict])
+        for verdict in REMOVED_VERDICTS
+        if verdict in sentences
+    )
+
+
 @dataclass(frozen=True)
 class _VerifiedPublication:
     kind: PublicationKind
@@ -1587,6 +1670,10 @@ class _VerifiedPublication:
     removed: tuple[AuditRemovedSentence, ...]
     generations: tuple[GenerationResult, ...]
     substitutions: tuple[AuditSubstitution, ...] = ()
+    # The draft as it entered the first verification pass, with a cut-off last
+    # sentence (removed before verification) still counted.
+    draft_sentences: int = 0
+    draft_words: int = 0
     # Sentences of the checked draft whose verification did not finish. When
     # the last pass itself finished, the ledger also lists them in `removed`
     # as `unverified`; a section moves them out of its removed sentences.
@@ -1722,6 +1809,7 @@ def _verify_publication(
                 diagnostic_codes=(*result.diagnostic_codes, *code),
                 warning_codes=(*result.warning_codes, *code),
             )
+    draft_spans = _sentence_count(draft)
     return _VerifiedPublication(
         kind=kind,
         result=result,
@@ -1729,6 +1817,8 @@ def _verify_publication(
         generations=generations,
         substitutions=substitutions,
         unresolved=unresolved,
+        draft_sentences=draft_spans + (1 if unfinished is not None else 0),
+        draft_words=word_count(draft) + (word_count(unfinished) if unfinished else 0),
     )
 
 
@@ -2039,6 +2129,8 @@ def _draft_and_verify(
             ):
                 outcome = replace(
                     retried,
+                    draft_sentences=outcome.draft_sentences,
+                    draft_words=outcome.draft_words,
                     kind=outcome.kind,
                     removed=outcome.removed,
                     substitutions=outcome.substitutions,
@@ -2148,6 +2240,8 @@ class SectionPublication:
     # Audit warning codes raised while this prose was written.
     warnings: tuple[str, ...] = ()
     unresolved_sentences: tuple[AuditUnresolvedSentence, ...] = ()
+    # Set when this section's draft went through verification.
+    preservation: AuditPreservation | None = None
 
 
 _INCOMPLETE_WARNING = "verification_incomplete"
@@ -2388,6 +2482,7 @@ def finalize_sections(
             reason: str,
             removed: tuple[AuditRemovedSentence, ...] = (),
             unresolved: tuple[AuditUnresolvedSentence, ...] = (),
+            preservation: AuditPreservation | None = None,
         ) -> SectionPublication:
             return SectionPublication(
                 status="empty",
@@ -2398,6 +2493,7 @@ def finalize_sections(
                 words=0,
                 reason=reason,
                 unresolved_sentences=unresolved,
+                preservation=preservation,
                 **common,
             )
 
@@ -2438,20 +2534,31 @@ def finalize_sections(
                 StageEvent(StageName.VERIFYING, "completed", detail=f"{label}: {closing}")
             )
             publications[section.id] = empty(
-                _empty_section_reason(removed, unresolved), removed, unresolved
+                _empty_section_reason(removed, unresolved),
+                removed,
+                unresolved,
+                _preservation(
+                    draft_sentences=outcome.draft_sentences,
+                    draft_words=outcome.draft_words,
+                    published_sentences=0,
+                    published_words=0,
+                    removed=removed,
+                    unresolved=unresolved,
+                ),
             )
             continue
         runtime_observer.emit(
             StageEvent(StageName.VERIFYING, "completed", detail=f"{label}: {outcome.detail}")
         )
         text = outcome.result.text
+        sentences = _leaf_evidence(
+            _published_sentences(text, outcome.result, passages=drafted.passages),
+            drafted.passages,
+        )
         publications[section.id] = SectionPublication(
             status="verified",
             text=text,
-            sentences=_leaf_evidence(
-                _published_sentences(text, outcome.result, passages=drafted.passages),
-                drafted.passages,
-            ),
+            sentences=sentences,
             removed_sentences=removed,
             citations=_section_citations(
                 outcome.result,
@@ -2464,6 +2571,14 @@ def finalize_sections(
             words=word_count(text),
             kind=outcome.kind,
             unresolved_sentences=unresolved,
+            preservation=_preservation(
+                draft_sentences=outcome.draft_sentences,
+                draft_words=outcome.draft_words,
+                published_sentences=len(sentences),
+                published_words=word_count(text),
+                removed=removed,
+                unresolved=unresolved,
+            ),
             **common,
         )
     return publications
@@ -2491,6 +2606,7 @@ def _audit_section_publication(publication: SectionPublication) -> AuditSectionP
         target_words=publication.target_words,
         words=publication.words,
         unresolved_sentences=publication.unresolved_sentences,
+        preservation=publication.preservation,
     )
 
 
@@ -2750,6 +2866,11 @@ def finalize_assembled_summary(
         segments=segments,
     )
     text = render_citations(assembled.text, citations) if include_citations else assembled.text
+    preservation = (
+        _assembled_preservation(ordered, len(assembled.sentences))
+        if verification_enabled
+        else None
+    )
     artifact = _build_audit(
         audit_path=audit_path,
         source_id=source_id,
@@ -2775,6 +2896,7 @@ def finalize_assembled_summary(
                 ),
                 headings=assembled.headings,
                 section_words=assembled.section_words,
+                preservation=preservation,
             )
             if audit_path is not None
             else None
@@ -2783,7 +2905,9 @@ def finalize_assembled_summary(
         reliability_tracker=reliability_tracker,
         materialize=materialize_audit,
     )
-    return FinalizationResult(text=text, citations=citations, audit=artifact)
+    return FinalizationResult(
+        text=text, citations=citations, audit=artifact, preservation=preservation
+    )
 
 
 def _finalize_summary(
@@ -2928,6 +3052,26 @@ def _finalize_summary(
         segments=audit_segments,
     )
     text = render_citations(final_text, citations) if include_citations else final_text
+    published = (
+        _published_sentences(final_text, verification_result, passages=passages)
+        if audit_path is not None
+        else None
+    )
+    preservation = (
+        _preservation(
+            draft_sentences=outcome.draft_sentences,
+            draft_words=outcome.draft_words,
+            # The audit's own sentences when it is written, so the record
+            # cannot disagree with them.
+            published_sentences=(
+                len(published) if published is not None else _sentence_count(final_text)
+            ),
+            published_words=word_count(final_text),
+            removed=outcome.removed,
+        )
+        if outcome is not None
+        else None
+    )
 
     artifact = _build_audit(
         audit_path=audit_path,
@@ -2953,20 +3097,21 @@ def _finalize_summary(
         publication=(
             AuditPublication(
                 kind=outcome.kind if outcome is not None else "editorial",
-                sentences=_published_sentences(
-                    final_text, verification_result, passages=passages
-                ),
+                sentences=published,
                 removed_sentences=outcome.removed if outcome is not None else (),
                 substitutions=outcome.substitutions if outcome is not None else (),
+                preservation=preservation,
             )
-            if audit_path is not None
+            if published is not None
             else None
         ),
         reliability_resume=reliability_resume,
         reliability_tracker=reliability_tracker,
         materialize=materialize_audit,
     )
-    return FinalizationResult(text=text, citations=citations, audit=artifact)
+    return FinalizationResult(
+        text=text, citations=citations, audit=artifact, preservation=preservation
+    )
 
 
 def finalize_summary(

@@ -837,7 +837,7 @@ def test_injected_verifier_runtime_reuses_its_own_cached_terminal_result(tmp_pat
                 document,
                 attempted_summary,
                 CharacterCounter(),
-                app=app(),
+                app=AppConfig(provider="ollama", model="gpt-4o-mini", timeout_seconds=30, ollama_host="http://localhost:11434"),
                 strategy=strategy(),
                 config=PipelineConfig(
                     **{
@@ -852,6 +852,91 @@ def test_injected_verifier_runtime_reuses_its_own_cached_terminal_result(tmp_pat
             )
         assert raised.value.reason is CheckpointReason.INCOMPATIBLE
         assert attempted_summary.requests == []
+
+
+_OPENAI_MAIN = AppConfig(model="gpt-4o-mini", timeout_seconds=30)
+_OLLAMA_MAIN = AppConfig(
+    provider="ollama", model="gpt-4o-mini", timeout_seconds=30, ollama_host="http://main:11434"
+)
+
+
+@pytest.mark.parametrize(
+    ("main_app", "verifier_provider", "verifier_host", "expected_host"),
+    [
+        (_OPENAI_MAIN, "ollama", "http://verifier:11434", "http://verifier:11434"),
+        (_OLLAMA_MAIN, "openai", "", ""),
+        (_OLLAMA_MAIN, "ollama", "http://verifier:11434", "http://verifier:11434"),
+        (_OLLAMA_MAIN, "ollama", "", "http://main:11434"),
+    ],
+    ids=["openai-main-ollama-verifier", "ollama-main-openai-verifier",
+         "ollama-verifier-own-host", "ollama-verifier-shares-main-host"],
+)
+def test_injected_verifier_cache_keys_name_the_verifier_endpoint(
+    tmp_path, main_app, verifier_provider, verifier_host, expected_host
+) -> None:
+    cache_root = tmp_path / "cache"
+    runtime = VerificationRuntime(
+        provider=VerificationPipelineProvider(verification="supported"),
+        counter=VerifierCounter(),
+        model="verifier-model",
+        timeout_seconds=10,
+        context_window_tokens=100_000,
+        provider_identity=verifier_provider,
+        ollama_host=verifier_host,
+    )
+
+    result = run_pipeline(
+        ingest_text("The source confirms the value is 41."),
+        VerificationPipelineProvider(verification="supported"),
+        CharacterCounter(),
+        app=main_app,
+        strategy=strategy(),
+        config=PipelineConfig(
+            target_words=40,
+            cache=CacheConfig(enabled=True, root=cache_root),
+            reliability=ReliabilityConfig(run_id="verifier-endpoint"),
+            verification=VerificationConfig(enabled=True),
+            verification_runtime=runtime,
+        ),
+    )
+
+    assert result.final.text == "41."
+    manifest = json.loads((cache_root / "runs" / "verifier-endpoint.json").read_text())
+    key = next(ref for ref in manifest["completed"] if ref["work_id"] == "V01")["cache_key"]
+    envelope = json.loads((cache_root / "objects" / key[:2] / f"{key}.json").read_text())
+    assert envelope["descriptor"]["provider"] == verifier_provider
+    assert envelope["descriptor"]["ollama_host"] == expected_host
+
+
+def test_a_local_verifier_without_a_host_is_refused_on_another_provider(tmp_path) -> None:
+    summary = VerificationPipelineProvider(verification="supported")
+    verifier = VerificationPipelineProvider(verification="supported")
+
+    with pytest.raises(ValueError, match="the ollama verifier must name its host when the run's provider is openai"):
+        run_pipeline(
+            ingest_text("The source confirms the value is 41."),
+            summary,
+            CharacterCounter(),
+            app=_OPENAI_MAIN,
+            strategy=strategy(),
+            config=PipelineConfig(
+                target_words=40,
+                cache=CacheConfig(enabled=True, root=tmp_path / "cache"),
+                reliability=ReliabilityConfig(run_id="hostless-verifier"),
+                verification=VerificationConfig(enabled=True),
+                verification_runtime=VerificationRuntime(
+                    provider=verifier,
+                    counter=VerifierCounter(),
+                    model="verifier-model",
+                    timeout_seconds=10,
+                    context_window_tokens=100_000,
+                    provider_identity="ollama",
+                ),
+            ),
+        )
+
+    assert summary.requests == []
+    assert verifier.requests == []
 
 
 def test_pipeline_rejects_an_injected_runtime_when_verification_is_disabled() -> None:

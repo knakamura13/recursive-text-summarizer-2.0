@@ -167,6 +167,18 @@ class OutputLimitError(ProviderResponseError):
     """
 
 
+class PromptBudgetExceededError(ProviderError):
+    """The provider evaluated more prompt tokens than the request budget allows.
+
+    Either the token counter undercounted for this model, or the server
+    silently truncated the prompt. Both make the answer unreliable, and
+    re-asking the same request repeats them, so this is not retried. It is a
+    `ProviderError` but deliberately not a `ProviderResponseError`: callers
+    treat that class as invalid output to re-ask or to absorb, which would
+    hide this failure behind a quietly wrong summary.
+    """
+
+
 class RetryErrorCategory(str, Enum):
     """Safe, closed categories for retry diagnostics."""
 

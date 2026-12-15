@@ -37,6 +37,7 @@ from summarizer.providers.base import (
     GenerationRequest,
     GenerationResult,
     ModelProvider,
+    PromptBudgetExceededError,
     ProviderAuthenticationError,
     ProviderConnectionError,
     ProviderError,
@@ -260,6 +261,13 @@ def classify_failure(
             "provider_timeout",
             f"The model did not answer within {timeout_seconds:g} s.",
             "Resume, or raise the timeout for a new Run.",
+        )
+    if any(isinstance(cause, PromptBudgetExceededError) for cause in chain):
+        return failure(
+            "prompt_budget_exceeded",
+            str(error),
+            "Set a larger context window or lower max output tokens for a new Run, "
+            "or choose a model with a verified token counter.",
         )
     if isinstance(error, ProviderError):
         return failure("provider_error", str(error), "Resume to retry.")
