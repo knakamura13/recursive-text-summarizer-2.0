@@ -238,6 +238,7 @@ def test_without_strict_numbers_a_rejected_numbered_paraphrase_is_not_swapped_fo
         )
         bundle = select_claim_evidence(
             claim,
+            span_text=text,
             source_index=index,
             counter=counter,
             max_tokens=1000,

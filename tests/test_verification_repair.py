@@ -353,7 +353,7 @@ def test_unusable_escalation_keeps_recorded_verdicts() -> None:
     assert "escalation_classification_failed" in checked.diagnostic_codes
     # The verifier's own contradicted verdict stands, so no step downgraded it.
     assert checked.assessments[1].downgrades == ()
-    assert checked.selections[1].retrieval_method == "lexical-overlap-required/3"
+    assert checked.selections[1].retrieval_method == "lexical-overlap-required/4"
     assert len(provider.requests) == 4
 
     published = verify_and_repair(
