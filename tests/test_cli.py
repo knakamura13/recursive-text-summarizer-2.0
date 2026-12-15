@@ -6,7 +6,7 @@ import pytest
 
 from summarizer import cli
 from summarizer.cli import main, parse_args
-from summarizer.config import AppConfig, StrategyConfig
+from summarizer.config import PROVIDER_NAMES, AppConfig, StrategyConfig
 from summarizer.providers.base import (
     GenerationRequest,
     GenerationResult,
@@ -613,7 +613,7 @@ def test_dry_run_reports_the_resolved_target(
     assert "Target words" not in capsys.readouterr().out
 
 
-def test_descriptor_records_the_ratio_only_when_set(
+def test_descriptor_and_audit_record_the_ratio_only_when_set(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     from summarizer import pipeline
@@ -650,6 +650,10 @@ def test_descriptor_records_the_ratio_only_when_set(
     assert "target_ratio" not in seen[0]
     assert '"target_ratio": 0.5' in seen[1]
     assert '"target_words": 25' in seen[1]
+    plain = json.loads((tmp_path / "plain.json").read_text())["configuration"]["pipeline"]
+    ratio = json.loads((tmp_path / "ratio.json").read_text())["configuration"]["pipeline"]
+    assert "target_ratio" not in plain
+    assert (ratio["target_ratio"], ratio["target_words"]) == (0.5, 25)
 
 
 def test_resume_with_the_same_ratio_matches_and_a_different_ratio_does_not(
@@ -955,6 +959,66 @@ def test_dry_run_reports_the_verifier_without_contacting_a_provider(
     assert "Verifier model: judge" in out
     assert "Verifier token counts: exact (test:characters)" in out
     assert "Verifier context window: 32000 tokens" in out
+
+
+def test_dry_run_checks_an_assumed_window_the_run_would_also_assume(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """An OpenAI verifier's window resolves offline in a run too, so the dry run fails as it would."""
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "input.txt").write_text("Source.", encoding="utf-8")
+
+    exit_code = main(
+        ["--dry-run", "--verify", "--verifier-model", "unlisted-judge"],
+        provider_factory=_refuse,
+        counter_factory=counter_factory,
+    )
+
+    captured = capsys.readouterr()
+    assert exit_code == 1
+    assert "Verifier context window: 8192 tokens (assumed)" in captured.out
+    assert "cannot hold a verification request" in captured.err
+
+
+@pytest.mark.parametrize("provider", sorted(cli.WINDOW_REPORTING_PROVIDERS))
+def test_dry_run_defers_the_capacity_check_to_a_provider_reported_window(
+    provider: str,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "input.txt").write_text("Source.", encoding="utf-8")
+
+    exit_code = main(
+        ["--dry-run", "--verify", "--verifier-provider", provider, "--verifier-model", "org/judge"],
+        provider_factory=_refuse,
+        counter_factory=counter_factory,
+    )
+
+    out = capsys.readouterr().out
+    assert exit_code == 0
+    assert "Verifier context window: read from the provider when the run starts" in out
+    assert "--verifier-context-window to check it now" in out
+    assert "tokens (assumed)" not in out
+
+
+def test_window_reporting_providers_are_the_adapters_that_read_a_window() -> None:
+    from summarizer.providers.llamacpp import LlamaCppProvider
+    from summarizer.providers.ollama import OllamaProvider
+    from summarizer.providers.openai import OpenAIProvider
+    from summarizer.providers.openrouter import OpenRouterProvider
+
+    adapters = {
+        "openai": OpenAIProvider,
+        "ollama": OllamaProvider,
+        "openrouter": OpenRouterProvider,
+        "llamacpp": LlamaCppProvider,
+    }
+    assert set(adapters) == set(PROVIDER_NAMES)
+    assert cli.WINDOW_REPORTING_PROVIDERS == {
+        name for name, adapter in adapters.items() if hasattr(adapter, "configure_context_window")
+    }
 
 
 def test_dry_run_rejects_an_explicit_verifier_window_that_is_too_small(

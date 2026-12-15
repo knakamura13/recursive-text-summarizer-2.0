@@ -59,6 +59,11 @@ DEFAULT_MODEL = "gpt-4o-mini"
 
 DEFAULT_TARGET_WORDS = 300
 
+# Providers whose adapter reads the model's context window when a run starts
+# (they implement ContextWindowProvider). A dry run contacts no provider, so
+# for these it cannot know a window that was not given explicitly.
+WINDOW_REPORTING_PROVIDERS = frozenset({"ollama", "llamacpp", "openrouter"})
+
 NO_HEADINGS_NOTICE = (
     "This document has no headings, so it was summarized without preserving sections."
 )
@@ -549,12 +554,18 @@ def _require_verifier_capacity(
 
 
 def _report_verifier_dry_run(
-    spec: VerifierSpec, counter: TokenCounter, window: int, assumed: bool
+    spec: VerifierSpec, counter: TokenCounter, window: int, assumed: bool, *, deferred: bool
 ) -> None:
     print(f"Verifier provider: {spec.app.provider}")
     print(f"Verifier model: {spec.app.model}")
     kind = "exact" if counter.exact else "estimate"
     print(f"Verifier token counts: {kind} ({counter.identity})")
+    if deferred:
+        print(
+            "Verifier context window: read from the provider when the run starts, so its "
+            "capacity is checked then; pass --verifier-context-window to check it now"
+        )
+        return
     source = "assumed" if assumed else "explicit or known"
     print(f"Verifier context window: {window} tokens ({source})")
 
@@ -612,8 +623,14 @@ def main(
                 window, assumed = _verifier_window(
                     config.verifier, None, config.app.timeout_seconds
                 )
-                _report_verifier_dry_run(config.verifier, verifier_counter, window, assumed)
-                if not assumed:
+                # Only a window the run will read from the provider is unknown
+                # here; any other resolves as the run resolves it, so the check
+                # gives the run's answer, an assumed window's failure included.
+                deferred = assumed and config.verifier.app.provider in WINDOW_REPORTING_PROVIDERS
+                _report_verifier_dry_run(
+                    config.verifier, verifier_counter, window, assumed, deferred=deferred
+                )
+                if not deferred:
                     _require_verifier_capacity(window, config.pipeline.verification)
             if config.app.provider == "openrouter":
                 _report_openrouter_dry_run(

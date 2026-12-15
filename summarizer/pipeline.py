@@ -824,6 +824,12 @@ def _run_pipeline(
         "strategy": asdict(strategy),
         "pipeline": {
             "target_words": config.target_words,
+            # Absent when unset, so an audit without a ratio is unchanged.
+            **(
+                {"target_ratio": config.target_ratio}
+                if config.target_ratio is not None
+                else {}
+            ),
             "max_merge_children": config.max_merge_children,
             "include_citations": config.include_citations,
         },
