@@ -6,7 +6,7 @@ import pytest
 
 from summarizer.grounding import SourcePassage
 from summarizer.providers.base import GenerationResult
-from summarizer.providers.base import ProviderError
+from summarizer.providers.base import PromptBudgetExceededError, ProviderError
 from summarizer.tokenization import ConservativeUtf8TokenCounter
 from summarizer.finalization import _passing_sentence_text
 from summarizer.verification import (
@@ -536,6 +536,69 @@ def test_verify_and_repair_closes_post_repair_provider_failure_without_retrying(
     assert result.failure_codes == ("decomposition_provider_failed",)
     assert len(result.phase_generations) == 4
     assert result.phase_generations[-1].generation is None
+
+
+@pytest.mark.parametrize(
+    "failing_call",
+    [1, 2, 3, 4],
+    ids=["decomposition", "classification", "repair", "post-repair-decomposition"],
+)
+def test_verify_and_repair_lets_a_prompt_budget_failure_stop_the_run(failing_call: int) -> None:
+    """A truncated prompt is a setup error, so no pass turns it into a verdict."""
+    draft = "The value is 42."
+
+    class ScriptedProvider:
+        def __init__(self) -> None:
+            self.calls = 0
+            self.responses = iter(
+                (
+                    *contradicted_atomic_and_fallback(1, "value is 41"),
+                    '{"repairs":[{"span_id":"V01S000001","original_hash":"%s","action":"replace","replacement":"The value is 41."}]}'
+                    % hashlib.sha256(draft.encode()).hexdigest(),
+                )
+            )
+
+        def generate(self, request):
+            self.calls += 1
+            if self.calls == failing_call:
+                raise PromptBudgetExceededError("server evaluated 9000 prompt tokens")
+            return GenerationResult(next(self.responses), "scripted", "model")
+
+    with pytest.raises(PromptBudgetExceededError):
+        verify_and_repair(
+            draft,
+            source_id="a" * 64,
+            source_index=build_source_lexical_index(
+                provenance_ids=("S000001",), source={"S000001": "The value is 41."}
+            ),
+            runtime=VerificationRuntime(
+                ScriptedProvider(), ConservativeUtf8TokenCounter(), "model", 30, 10_000
+            ),
+            config=VerificationConfig(enabled=True, max_repair_passes=2),
+        )
+
+
+@pytest.mark.parametrize(
+    ("provider", "field"),
+    [
+        ("openai", "ollama_host"),
+        ("ollama", "llamacpp_host"),
+        ("llamacpp", "openrouter_upstream"),
+    ],
+)
+def test_verification_runtime_refuses_an_endpoint_of_another_provider(
+    provider: str, field: str
+) -> None:
+    with pytest.raises(ValueError, match=f"{field} is only valid"):
+        VerificationRuntime(
+            object(),  # type: ignore[arg-type]
+            ConservativeUtf8TokenCounter(),
+            "model",
+            30,
+            10_000,
+            provider_identity=provider,  # type: ignore[arg-type]
+            **{field: "http://host:1" if field.endswith("host") else "openai"},
+        )
 
 
 def test_verification_config_bounds_repair_passes_to_available_pass_identifiers() -> None:
