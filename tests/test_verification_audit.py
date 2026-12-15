@@ -265,6 +265,11 @@ def test_audit_projects_repairs_from_a_failed_result_that_kept_its_own_lineage()
         {"model": "sk-12345678901234567890"},
         {"model": "source prose must not be retained"},
         {"provider": "openai", "timeout_seconds": 0},
+        {"pipeline": {"target_ratio": 0}},
+        {"pipeline": {"target_ratio": 1.5}},
+        {"pipeline": {"target_ratio": True}},
+        {"pipeline": {"target_ratio": float("nan")}},
+        {"pipeline": {"target_ratio": "0.5"}},
     ),
 )
 def test_audit_v2_builder_rejects_unsafe_allowlisted_configuration_values(configuration) -> None:
@@ -281,6 +286,26 @@ def test_audit_v2_builder_rejects_unsafe_allowlisted_configuration_values(config
             root_node_id=node.node_id,
             citations=(),
         )
+
+
+@pytest.mark.parametrize("ratio", (0.25, 1.0))
+def test_audit_v2_keeps_a_target_ratio_in_the_pipeline_configuration(ratio: float) -> None:
+    document, segment, node = _base_inputs()
+
+    artifact = build_audit_artifact(
+        source_id=document.source_id,
+        strategy="direct",
+        model="summary-model",
+        configuration={"pipeline": {"target_words": 25, "target_ratio": ratio}},
+        segments=(segment,),
+        nodes=(node,),
+        root_node_id=node.node_id,
+        citations=(),
+    )
+    body = json.loads(serialize_audit(artifact))
+
+    assert body["configuration"]["pipeline"] == {"target_words": 25, "target_ratio": ratio}
+    assert AuditArtifact.model_validate(body).configuration == body["configuration"]
 
 
 @pytest.mark.parametrize(

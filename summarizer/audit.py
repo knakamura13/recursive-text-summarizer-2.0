@@ -1959,6 +1959,7 @@ _SAFE_CONFIGURATION = frozenset(
         "safety_margin_fraction",
         "max_direct_tokens",
         "target_words",
+        "target_ratio",
         "max_merge_children",
         "include_citations",
         "evidence_tokens",
@@ -2075,6 +2076,15 @@ def _safe_configuration_value(
         ):
             return value
         raise _configuration_error("safety_margin_fraction must be in [0, 1)")
+    if key == "target_ratio":
+        if (
+            isinstance(value, (int, float))
+            and not isinstance(value, bool)
+            and isfinite(value)
+            and 0 < value <= 1
+        ):
+            return value
+        raise _configuration_error("target_ratio must be in (0, 1]")
     if key in _CONFIG_NULLABLE_POSITIVE_INTEGER_FIELDS and value is None:
         return None
     if key in _CONFIG_POSITIVE_INTEGER_FIELDS:
