@@ -33,10 +33,8 @@ interface Look {
 /** Reads how a control looks now, and how far its box is from text inside and outside it. */
 async function lookOf(page: Page, index: number): Promise<Look | null> {
 	return page.evaluate(
-		([selector, current, position]) => {
-			const element = [...document.querySelectorAll<HTMLElement>(selector)].filter(
-				(item) => item.getClientRects().length > 0 && !item.matches(':disabled, .skip-link')
-			)[position];
+		([current, position]) => {
+			const element = document.querySelector<HTMLElement>(`[data-control="${position}"]`);
 			if (!element) return null;
 			const read = (item: Element) => {
 				const style = getComputedStyle(item);
@@ -96,7 +94,27 @@ async function lookOf(page: Page, index: number): Promise<Look | null> {
 				nearest
 			};
 		},
-		[CONTROLS, CURRENT, index] as const
+		[CURRENT, index] as const
+	);
+}
+
+/**
+ * Numbers the enabled, drawn controls inside `scope` with data-control, so the
+ * test hovers and measures the same element; returns how many there are.
+ */
+async function markControls(page: Page, scope: string): Promise<number> {
+	return page.evaluate(
+		([selector, root]) => {
+			let count = 0;
+			for (const element of document.querySelector(root)?.querySelectorAll<HTMLElement>(selector) ?? []) {
+				if (element.matches(':disabled, .skip-link') || element.getClientRects().length === 0) continue;
+				if (!element.checkVisibility({ visibilityProperty: true })) continue;
+				element.dataset.control = String(count);
+				count += 1;
+			}
+			return count;
+		},
+		[CONTROLS, scope] as const
 	);
 }
 
@@ -113,8 +131,8 @@ async function nextLook(page: Page, index: number, before: Look): Promise<Look |
 	return null;
 }
 
-/** Checks every visible control on the page and returns what breaks the rules. */
-async function problemsOn(page: Page): Promise<string[]> {
+/** Checks every visible control inside `scope` and returns what breaks the rules. */
+async function problemsOn(page: Page, scope = 'body'): Promise<string[]> {
 	const problems: string[] = [];
 	// Keep clicks from doing anything, so a press can be released in place.
 	await page.evaluate(() =>
@@ -127,12 +145,11 @@ async function problemsOn(page: Page): Promise<string[]> {
 			true
 		)
 	);
-	const controls = page.locator(`:is(${CONTROLS}):not(:disabled, .skip-link)`).locator('visible=true');
-	const count = await controls.count();
+	const count = await markControls(page, scope);
 	expect(count).toBeGreaterThan(0);
 	for (let index = 0; index < count; index += 1) {
 		await page.mouse.move(0, 0);
-		const control = controls.nth(index);
+		const control = page.locator(`[data-control="${index}"]`);
 		await control.scrollIntoViewIfNeeded();
 		const rest = await lookOf(page, index);
 		if (!rest) continue;
@@ -230,4 +247,16 @@ test('the Run history and the Start a Run form: every control has a tooltip, a p
 	await page.goto(`/documents/doc-other?tab=status`);
 	await expect(page.getByRole('heading', { name: 'Start a Run' })).toBeVisible();
 	expect(await problemsOn(page)).toEqual([]);
+});
+
+test('the Import and Paste dialogs: every control has a tooltip, a pointer, and hover and pressed looks', async ({ page }) => {
+	await page.goto('/');
+	await page.getByRole('button', { name: 'Import files' }).click();
+	await expect(page.getByRole('dialog')).toBeVisible();
+	expect(await problemsOn(page, 'dialog[open]')).toEqual([]);
+
+	await page.goto('/');
+	await page.getByRole('button', { name: 'Paste text' }).click();
+	await expect(page.getByRole('dialog', { name: 'Paste text' })).toBeVisible();
+	expect(await problemsOn(page, 'dialog[open]')).toEqual([]);
 });
