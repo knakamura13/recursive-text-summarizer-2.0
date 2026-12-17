@@ -571,3 +571,18 @@ def test_math_forms_do_not_close_a_space_or_move_a_hat_off_its_letter(quote, pas
 def test_a_dropped_hat_or_a_closed_line_break_is_not_in_evidence(quote, passage) -> None:
     with pytest.raises(VerificationResponseError, match="quote not in evidence"):
         _one_claim_findings([quote], passage)
+
+
+@pytest.mark.parametrize(
+    ("quote", "passage"),
+    (
+        ("so y", "so y\u02c6 = 1"),
+        ("the \u03b8", "the \u03b8\u02c6 is"),
+        ("\u03b8", "\u03b8\u02c6"),
+        ("y and z", "y\u02c6 and z"),
+        ("\u02c6", "so y\u02c6 = 1"),
+    ),
+)
+def test_a_letter_without_its_hat_or_a_bare_hat_is_not_in_evidence(quote, passage) -> None:
+    with pytest.raises(VerificationResponseError, match="quote not in evidence"):
+        _one_claim_findings([quote], passage)

@@ -2420,10 +2420,10 @@ def locate_quote(quote: str, passage: str) -> str | None:
     """
     if not quote.strip():
         return None
-    if quote in passage:
+    if quote in passage and _SPACING_HAT not in passage:
         return quote
     wanted = _normalized_with_offsets(quote.strip())[0].strip()
-    if not wanted:
+    if not wanted.replace(_SPACING_HAT, "").strip():
         return None
     joins = [False, True] if _LINE_BREAK_HYPHEN.search(passage) else [False]
     for join in joins:
