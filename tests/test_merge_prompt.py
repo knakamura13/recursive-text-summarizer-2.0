@@ -157,7 +157,42 @@ def test_instructions_limit_the_answer_to_a_share_of_its_output_allowance(
 
 
 def test_a_merge_without_an_output_limit_states_no_length() -> None:
-    assert "whole answer under" not in request_for().instructions
+    instructions = request_for().instructions
+
+    assert "whole answer under" not in instructions
+    assert "Condense every child summary" not in instructions
+
+
+def test_a_length_limit_is_shared_among_the_children_by_their_length() -> None:
+    """A limit with no word on sharing it let a merge spend most of its answer
+    on its first children and keep one sentence of its last."""
+    children = tuple(
+        child(f"Invented part {number} of a ledger.", provenance=["S000001"])
+        for number in range(1, 7)
+    )
+
+    instructions = request_for(*children, max_output_tokens=4_096).instructions
+
+    assert "Condense every child summary to the same degree" in instructions
+    assert "whatever its place in the order" in instructions
+    assert "in proportion to its own length" in instructions
+    assert "the last child summary keeps as much of its material as the first" in (
+        instructions
+    )
+    # The rule names no child and no count, so the instructions cost the same
+    # for any number of children and the measured overhead still covers them.
+    assert instructions == request_for(max_output_tokens=4_096).instructions
+
+
+def test_the_sharing_rule_follows_the_length_it_shares() -> None:
+    instructions = request_for(max_output_tokens=4_096).instructions
+
+    assert instructions.index("Keep the whole answer under") < instructions.index(
+        "Condense every child summary"
+    )
+    assert instructions.index("Condense every child summary") < instructions.index(
+        "Keep material qualifications"
+    )
 
 
 def test_measured_overhead_covers_the_length_rule() -> None:
@@ -427,4 +462,4 @@ def test_prompt_version_is_bound_into_the_fences() -> None:
     finally:
         merge.MERGE_PROMPT_VERSION = original
 
-    assert MERGE_PROMPT_VERSION == "merge-prompt/8"
+    assert MERGE_PROMPT_VERSION == "merge-prompt/9"

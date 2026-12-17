@@ -33,7 +33,7 @@ from summarizer.tokenization import TokenCounter
 
 # A distinct cache-key input from the leaf prompt. Bump it whenever a change
 # could alter a model's output for identical children.
-MERGE_PROMPT_VERSION = "merge-prompt/8"
+MERGE_PROMPT_VERSION = "merge-prompt/9"
 
 # A merge answer is a structured record, so without a stated length a model
 # copies its children into it nearly whole, and children that together exceed
@@ -42,6 +42,12 @@ MERGE_PROMPT_VERSION = "merge-prompt/8"
 # token, as keys, identifiers and quotations cost tokens too. A quarter of a
 # word per token leaves about half the allowance for a model that overshoots
 # the length it was given.
+#
+# A length alone says nothing about how to share it. A measured merge of six
+# children gave the first two 20 of its summary's 33 sentences and 7 of its 11
+# content units, and the last child one sentence, though the children's own
+# content units were spread evenly. The length rule therefore also asks for an
+# even share by child length. Whether a model follows it is not yet measured.
 _MERGE_ANSWER_WORDS_PER_OUTPUT_TOKEN = 0.25
 
 # Five digits, so the measured overhead covers any realistic word limit.
@@ -130,6 +136,11 @@ _LENGTH_RULE = """\
 When the children together are longer, condense them: merge overlapping \
 points and shorten wording first, then leave out the least important details. \
 Keep the references of the material you keep.
+- Condense every child summary to the same degree, whatever its place in the \
+order. Give each one a share of the summary and of the content units in \
+proportion to its own length, so the last child summary keeps as much of its \
+material as the first. Do not write the first child summaries at length and \
+then cut the later ones short to stay under the limit.
 """
 
 
