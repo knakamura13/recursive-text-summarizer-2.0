@@ -69,3 +69,7 @@ python experiments/benchmark/report_cols.py columns --root ROOT qwen4-v1
 - When the summarizer and the local judge are the same model, the judge may favor its own output. Run the summarizer on a different model, or compare against the Claude judges.
 - Hand labels are written by Claude Opus 5.5 on a sample of tasks, and the Claude judge runs on Sonnet 5.5. Neither one drafted the key points, which Claude Fable 5.2 did. All three are one model family, so the hand labels are a weaker check than labels written by a person.
 - A key point scored "partial" counts as half. Local judges have tended to score partial matches as full (#150), and the leniency column measures that.
+
+## Leaf coverage check (E1 diagnostic)
+
+`coverage_check.py run RUN_DIR` counts the leaf content units that the published summary reaches, offline, from `audit.json` and `summary.txt`. The audit stores no content-unit text, so a unit counts as reached when a published sentence cites evidence from one of the unit's segments. `coverage_check.py compare RUNS_DIR...` ranks that share against judged coverage. On 17 audited documents from 5 labels (2026-12-16), Spearman was 0.60, but 13 of the 17 scored 1.0: segment-level matching is too coarse to track the judge. A real check needs unit text in the audit.
