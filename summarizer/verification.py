@@ -14,6 +14,7 @@ from enum import Enum
 from typing import Literal, TypeVar
 
 from nltk.stem.snowball import SnowballStemmer
+from nltk.tokenize.punkt import PunktSentenceTokenizer
 from pydantic import (
     BaseModel,
     ConfigDict,
@@ -43,7 +44,7 @@ from summarizer.runtime.observers import (
     get_observer,
 )
 from summarizer.safety import redact_text
-from summarizer.segmentation import SENTENCE_TOKENIZER, CacheCoordinator
+from summarizer.segmentation import CacheCoordinator
 from summarizer.tokenization import TokenCounter
 
 _SHA256 = re.compile(r"^[0-9a-f]{64}$")
@@ -730,11 +731,35 @@ def _quotations(text: str) -> list[tuple[int, int]]:
     return found
 
 
-def _sentence_bounds(text: str) -> list[tuple[int, int]]:
+# Draft spans only (#240): abbreviations that almost never end a sentence, so
+# "Dr. Oran" and "Tasker et al. (1972)" stay one span. Source sentences keep a
+# bare Punkt, so the overlap floor never joins two source sentences.
+_DRAFT_ABBREVIATIONS = frozenset({"al", "dr", "e.g", "i.e", "mr", "mrs", "ms", "prof", "vs"})
+_DRAFT_TOKENIZER = PunktSentenceTokenizer()
+_DRAFT_TOKENIZER._params.abbrev_types.update(_DRAFT_ABBREVIATIONS)
+# A line break after sentence-final punctuation always ends a draft span, so an
+# abbreviation never joins a paragraph or list line to the next.
+_DRAFT_LINE_END = re.compile(r"[.!?][\"')\]\u201d\u2019]*[ \t]*\n\s*(?=\S)")
+
+
+def _draft_sentence_bounds(text: str) -> list[tuple[int, int]]:
+    bounds: list[tuple[int, int]] = []
+    for start, end in _sentence_bounds(text, _DRAFT_TOKENIZER):
+        for match in _DRAFT_LINE_END.finditer(text, start, end):
+            if match.end() < end:
+                bounds.append((start, match.end()))
+                start = match.end()
+        bounds.append((start, end))
+    return bounds
+
+
+def _sentence_bounds(
+    text: str, tokenizer: PunktSentenceTokenizer | None = None
+) -> list[tuple[int, int]]:
     """Punkt's sentence spans of `text`, joining a break that falls inside a
     quotation, or that follows one and comes before a lowercase letter, as in
     "Stop." she said."""
-    raw = list(SENTENCE_TOKENIZER.span_tokenize(text))
+    raw = list((tokenizer or PunktSentenceTokenizer()).span_tokenize(text))
     quotations = _quotations(text)
     closes = {close for _, close in quotations}
     bounds: list[tuple[int, int]] = []
@@ -748,16 +773,19 @@ def _sentence_bounds(text: str) -> list[tuple[int, int]]:
     return bounds
 
 
-def split_draft_spans(text: str, *, pass_index: int) -> tuple[DraftSpan, ...]:
+def split_draft_spans(
+    text: str, *, pass_index: int, legacy: bool = False
+) -> tuple[DraftSpan, ...]:
     """Split text locally while preserving every character exactly once.
 
     A sentence break inside a quotation is not a span boundary, so a quoted
     remark of several sentences stays in the sentence that reports it.
+    `legacy` splits as before #240, to match spans recorded by older runs.
     """
     prefix = _pass_prefix(pass_index)
     if not text:
         raise ValueError("draft text must not be empty")
-    raw = _sentence_bounds(text)
+    raw = _sentence_bounds(text) if legacy else _draft_sentence_bounds(text)
     if not raw:
         raw = [(0, len(text))]
     spans: list[DraftSpan] = []
@@ -3746,7 +3774,7 @@ def verify_and_repair(
     return coordinator.resolve(
         stage="verification",
         work_id=work_id,
-        prompt_version="verification/13",
+        prompt_version="verification/14",
         schema_version="verification/1",
         input_value={
             "source_id": source_id,
