@@ -2377,7 +2377,10 @@ def _normalized_with_offsets(
         position
         for position in line_breaks
         if 0 < position < len(characters) - 1
-        and (characters[position - 1].isdigit() or characters[position + 1].isdigit())
+        and (
+            (characters[position - 1].isdigit() and characters[position + 1].isalpha())
+            or (characters[position - 1].isalpha() and characters[position + 1].isdigit())
+        )
     )
     return "".join(characters), offsets, breaks, digit_breaks
 
