@@ -214,6 +214,7 @@ _VERIFICATION_PROMPT_VERSION = frozenset(
         "verification-repair/1",
         "verification-rewrite/1",
         "verification-rewrite/2",
+        "verification-rewrite/3",
     }
 )
 _FINISH_STATUSES = frozenset(

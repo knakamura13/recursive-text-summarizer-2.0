@@ -969,7 +969,8 @@ class _ScriptedVerifier:
 
     `rewrite(span_text)` answers a rewrite request for an insufficiently
     supported sentence with its replacement text; without it the sentence is
-    rewritten as itself.
+    rewritten as itself. Returning None leaves the sentence out of the answer,
+    and returning a dict overrides fields of its record, as real models do.
     """
 
     def __init__(self, draft: str, decide, rewrite=None) -> None:
@@ -987,15 +988,21 @@ class _ScriptedVerifier:
             payload = {"spans": [{"span_id": span["span_id"], "anchors": []} for span in spans]}
         elif request.operation_id.startswith("verification-rewrite:"):
             items = json.loads(request.input_text.splitlines()[1])["rewrites"]
-            payload = {"repairs": [
-                {
+            repairs = []
+            for item in items:
+                answer = self.rewrite(item["span_text"])
+                if answer is None:
+                    continue
+                record = {
                     "span_id": item["span_id"],
                     "original_hash": item["original_hash"],
                     "action": "replace",
-                    "replacement": self.rewrite(item["span_text"]),
+                    "replacement": answer,
                 }
-                for item in items
-            ]}
+                if isinstance(answer, dict):
+                    record.update({"replacement": "", **answer})
+                repairs.append(record)
+            payload = {"repairs": repairs}
         else:
             claims = json.loads(request.input_text.splitlines()[1])["claims"]
             findings = []
@@ -1401,7 +1408,59 @@ def test_an_unsupported_sentence_is_rewritten_from_its_evidence_once_before_it_i
     assert removed == [_EMBELLISHED, _INVENTED, "Fishermen celebrated with songs."]
     usage = {item["prompt_version"] for item in audit["verification"]["usage"]
              if item["phase"] == "repair"}
-    assert usage == {"verification-rewrite/2"}
+    assert usage == {"verification-rewrite/3"}
+
+
+@pytest.mark.parametrize(
+    "unusable",
+    [
+        pytest.param(None, id="no record for the sentence"),
+        pytest.param({"action": "remove"}, id="a remove record"),
+        pytest.param({"original_hash": "0" * 64, "replacement": "Fishermen sang."}, id="another hash"),
+        pytest.param({"replacement": "   "}, id="a replacement with no text"),
+    ],
+)
+def test_an_unusable_rewrite_costs_only_its_own_sentence(tmp_path, unusable) -> None:
+    rewrites = {_EMBELLISHED: _FERRY, _INVENTED: unusable}
+
+    run, provider, audit_path = _finalize_draft(
+        tmp_path,
+        source=f"{_KEPT} {_FERRY}",
+        draft=f"{_KEPT} {_EMBELLISHED} {_INVENTED}",
+        decide=_supported_when_quoted,
+        rewrite=lambda text: rewrites[text.strip()],
+    )
+
+    result = run()
+
+    # The usable rewrite is verified and published. The sentence without one
+    # is dropped, as it would be with no rewrite step at all.
+    assert result.text == f"{_KEPT} {_FERRY}"
+    audit = json.loads(audit_path.read_text(encoding="utf-8"))
+    assert [item["pass_index"] for item in audit["verification"]["passes"]] == [1, 2]
+    removed = [item["text"] for item in audit["publication"]["removed_sentences"]]
+    assert removed == [_EMBELLISHED, _INVENTED]
+    assert "rewrite_unusable" in audit["verification"]["warning_codes"]
+    assert "repair_failed" not in audit["verification"]["warning_codes"]
+
+
+def test_a_rewrite_answer_with_no_usable_record_drops_the_sentences_without_a_second_pass(
+    tmp_path,
+) -> None:
+    run, provider, audit_path = _finalize_draft(
+        tmp_path,
+        source=f"{_KEPT} {_FERRY}",
+        draft=f"{_KEPT} {_EMBELLISHED} {_INVENTED}",
+        decide=_supported_when_quoted,
+        rewrite=lambda text: None,
+    )
+
+    result = run()
+
+    assert result.text == _KEPT
+    audit = json.loads(audit_path.read_text(encoding="utf-8"))
+    assert [item["pass_index"] for item in audit["verification"]["passes"]] == [1]
+    assert "repair_failed" in audit["verification"]["warning_codes"]
 
 
 def test_a_rewrite_without_a_full_stop_does_not_swallow_the_next_sentence(tmp_path) -> None:
@@ -1864,6 +1923,9 @@ def test_a_rewrite_is_told_which_words_its_evidence_leaves_unstated(tmp_path) ->
     )
     (item,) = json.loads(rewrite_request.input_text.splitlines()[1])["rewrites"]
     assert item["unstated_text"] == "northern dam failed overnight"
+    # Without this sentence a model that finds the span acceptable answers
+    # with no record, and the span is dropped.
+    assert "exactly one record for every supplied span" in rewrite_request.instructions
 
 
 @pytest.mark.parametrize("lead_supported", [True, False])
@@ -2048,3 +2110,64 @@ def test_only_a_sentence_that_refers_back_is_dropped_after_a_removed_sentence(
     else:
         assert result.text == _CLOSING
         assert removed[follower]["verdict"] == "orphaned_reference"
+
+
+def test_a_removed_sentence_stays_in_the_draft_so_a_sentence_referring_back_to_it_is_dropped(
+    tmp_path,
+) -> None:
+    following = "They played until dawn."
+
+    run, _provider, audit_path = _finalize_draft(
+        tmp_path,
+        source=f"{_KEPT} {_FERRY} {following}",
+        draft=f"{_KEPT} {_INVENTED} {following}",
+        decide=_supported_when_quoted,
+        rewrite=lambda text: {"action": "remove"},
+    )
+
+    result = run()
+
+    # Had the remove record been applied, the repaired draft would no longer
+    # hold the sentence "They" refers to, and "They" would publish orphaned.
+    assert result.text == _KEPT
+    audit = json.loads(audit_path.read_text(encoding="utf-8"))
+    removed = [item["text"] for item in audit["publication"]["removed_sentences"]]
+    assert removed == [_INVENTED, following]
+
+
+def test_a_rewrite_batch_with_an_unreadable_answer_does_not_cost_another_batch_its_rewrite(
+    tmp_path, monkeypatch,
+) -> None:
+    import summarizer.verification as verification_module
+
+    monkeypatch.setattr(
+        verification_module,
+        "pack_work_items",
+        lambda items, **_kwargs: tuple((item,) for item in items),
+    )
+    rewrites = {_EMBELLISHED: _FERRY, _INVENTED: "unreadable"}
+    run, provider, audit_path = _finalize_draft(
+        tmp_path,
+        source=f"{_KEPT} {_FERRY}",
+        draft=f"{_KEPT} {_EMBELLISHED} {_INVENTED}",
+        decide=_supported_when_quoted,
+        rewrite=lambda text: rewrites[text.strip()],
+    )
+    scripted = provider.generate
+
+    def generate(request):
+        result = scripted(request)
+        if request.operation_id.startswith("verification-rewrite:") and "unreadable" in result.text:
+            return GenerationResult("not json", result.provider, result.model)
+        return result
+
+    provider.generate = generate
+
+    result = run()
+
+    rewrite_calls = [r for r in provider.requests if r.operation_id.startswith("verification-rewrite:")]
+    assert len(rewrite_calls) == 2
+    assert result.text == f"{_KEPT} {_FERRY}"
+    audit = json.loads(audit_path.read_text(encoding="utf-8"))
+    assert "rewrite_unusable" in audit["verification"]["warning_codes"]
+    assert "repair_failed" not in audit["verification"]["warning_codes"]

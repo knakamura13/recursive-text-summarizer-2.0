@@ -24,6 +24,7 @@ from summarizer.verification import (
     apply_repairs,
     build_source_lexical_index,
     build_repair_request,
+    parse_rewrite_proposals,
     split_draft_spans,
     verify_and_repair,
     verify_draft_once,
@@ -110,6 +111,50 @@ def test_repair_request_preserves_supported_sibling_anchors_without_secrets() ->
     assert span.content_hash in request.input_text
     assert "endpoint" not in request.input_text.lower()
     assert "credential" not in request.input_text.lower()
+
+
+def test_a_rewrite_answer_keeps_each_usable_record_and_skips_the_rest() -> None:
+    draft = "Output rose to 42 units. Staff grew to 9. Costs fell. Sales doubled."
+    spans = split_draft_spans(draft, pass_index=1)
+    items = [
+        RepairWorkItem(
+            span=span,
+            triggering_claim_ids=(f"V01C00000{index}",),
+            evidence=(SourcePassage("S000001", "Output rose to 42 units."),),
+            preserved_anchors=("42",) if index == 1 else (),
+        )
+        for index, span in enumerate(spans, start=1)
+    ]
+    numbered, plain, repeated, _unanswered = spans
+
+    def record(span, replacement, action="replace"):
+        return {
+            "span_id": span.span_id,
+            "original_hash": span.content_hash,
+            "action": action,
+            "replacement": replacement,
+        }
+
+    answer = json.dumps({"repairs": [
+        record(plain, "Staff grew."),
+        record(repeated, "Costs dropped."),
+        record(repeated, "Costs declined."),
+        {**record(numbered, "Output reached 42 units."), "span_id": "V01S000099"},
+    ]})
+
+    # Each record names a span that was asked about, once, and keeps its anchors,
+    # or it is skipped. A span with no usable record gets no proposal.
+    assert parse_rewrite_proposals(answer, items=items) == (
+        RepairProposal(plain.span_id, plain.content_hash, RepairAction.REPLACE, "Staff grew."),
+    )
+    without_anchor = json.dumps({"repairs": [record(numbered, "Output rose.")]})
+    assert parse_rewrite_proposals(without_anchor, items=items) == ()
+    with_anchor = json.dumps({"repairs": [record(numbered, "Output reached 42 units.")]})
+    assert [item.replacement for item in parse_rewrite_proposals(with_anchor, items=items)] == [
+        "Output reached 42 units."
+    ]
+    with pytest.raises(VerificationResponseError):
+        parse_rewrite_proposals("not json", items=items)
 
 
 def test_apply_repairs_replaces_spans_in_stable_source_order() -> None:
@@ -1454,5 +1499,58 @@ def test_contradicted_and_unsupported_spans_are_fixed_in_one_repair_pass() -> No
         "V01S000002": ("V01C000003",),
     }
     assert [item.prompt_version for item in result.phase_generations if item.phase == "repair"] == [
-        "verification-repair/1", "verification-rewrite/2",
+        "verification-repair/1", "verification-rewrite/3",
     ]
+
+
+def test_a_rewrite_record_that_removes_its_span_is_not_used() -> None:
+    (span,) = split_draft_spans("Costs fell.", pass_index=1)
+    item = RepairWorkItem(
+        span=span,
+        triggering_claim_ids=("V01C000001",),
+        evidence=(SourcePassage("S000001", "Output rose to 42 units."),),
+        preserved_anchors=(),
+    )
+    answer = json.dumps({"repairs": [{
+        "span_id": span.span_id,
+        "original_hash": span.content_hash,
+        "action": "remove",
+        "replacement": "Costs fell.",
+    }]})
+
+    assert parse_rewrite_proposals(answer, items=[item]) == ()
+
+
+def test_a_contradiction_repair_still_applies_when_the_rewrite_in_its_pass_is_unusable() -> None:
+    def answer(operation, payload):
+        if operation.startswith("verification-rewrite:"):
+            return {"repairs": []}
+        return _contradiction_and_unsupported_answer(operation, payload)
+
+    provider = _OperationProvider(answer)
+    runtime = VerificationRuntime(provider, ConservativeUtf8TokenCounter(), "model", 30, 10_000)
+
+    result = verify_and_repair(
+        "The value is 42. The box is blue.",
+        source_id="a" * 64,
+        source_index=build_source_lexical_index(
+            provenance_ids=("S000001",),
+            source={"S000001": "The value is 41. The box is red."},
+        ),
+        runtime=runtime,
+        config=VerificationConfig(enabled=True),
+    )
+
+    # Only the repair that was applied is reported; the unrewritten sentence
+    # stays in the draft with its verdict, for publication to drop.
+    # The repair is not lost: the repaired draft is verified again. The
+    # unrewritten sentence keeps failing there, so the pass reports
+    # reverification failure and publication picks the sentences that pass.
+    operations = [request.operation_id for request in provider.requests]
+    assert "verification-decompose:V02" in operations
+    decompose = next(r for r in provider.requests if r.operation_id == "verification-decompose:V02")
+    assert "The value is 41." in decompose.input_text
+    assert "The box is blue." in decompose.input_text
+    assert result.failure_codes == ("repair_reverification_failed",)
+    assert "rewrite_unusable" in result.diagnostic_codes
+    assert "repair_failed" not in result.diagnostic_codes
