@@ -144,6 +144,7 @@ from summarizer.verification import (
     Claim,
     ClaimAssessment,
     DraftSpan,
+    RepairAction,
     ClaimVerdict,
     EvidenceSelection,
     SourceLexicalIndex,
@@ -1175,24 +1176,35 @@ class _SentenceLedger:
         self._rewrites: dict[str, str] = {}
 
     def record(self, result: VerificationResult) -> None:
-        # Within one result a later pass differs from the one before only by
-        # its repairs, so a changed run of sentences is a rewrite; a removed
-        # sentence leaves no replacement and stays removed.
+        # A later pass differs from the one before only by its repairs. A
+        # changed run pairs its sentences only when certain: every original in
+        # it carries a non-removal repair record, so each produced at least one
+        # sentence, and the run kept its length, so each produced exactly one.
+        # A replacement must also be new text, not a sentence the earlier pass
+        # already held. Anything else stays removed.
+        rewritten_spans = {
+            (event.span_id, event.original_hash)
+            for event in (*result.repairs, *result.rejected_repairs)
+            if event.action is not RepairAction.REMOVE
+        }
         for before, after in zip(result.pass_results, result.pass_results[1:]):
             old = [span.text.strip() for span in before.spans]
             new = [span.text.strip() for span in after.spans]
             matcher = difflib.SequenceMatcher(a=old, b=new, autojunk=False)
             for tag, i1, i2, j1, j2 in matcher.get_opcodes():
-                # Only a run with one new sentence per old sentence pairs them;
-                # a run that also lost or gained sentences cannot say which
-                # sentence replaced which, so its sentences stay removed. The
-                # first pairing stands: a later subset of the same passes only
-                # drops sentences.
                 if tag != "replace" or i2 - i1 != j2 - j1:
                     continue
+                if any(
+                    (span.span_id, span.content_hash) not in rewritten_spans
+                    for span in before.spans[i1:i2]
+                ):
+                    continue
                 for offset, i in enumerate(range(i1, i2)):
-                    if old[i] and new[j1 + offset]:
-                        self._rewrites.setdefault(old[i], new[j1 + offset])
+                    original, replacement = old[i], new[j1 + offset]
+                    if original and replacement and replacement not in old:
+                        # The first pairing stands: a later subset of the same
+                        # passes only drops sentences.
+                        self._rewrites.setdefault(original, replacement)
         for passed in result.pass_results:
             assessments = {
                 assessment.claim_id: assessment for assessment in passed.assessments
