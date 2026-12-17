@@ -2173,3 +2173,54 @@ def test_a_rewrite_batch_with_an_unreadable_answer_does_not_cost_another_batch_i
     audit = json.loads(audit_path.read_text(encoding="utf-8"))
     assert "rewrite_unusable" in audit["verification"]["warning_codes"]
     assert "repair_failed" not in audit["verification"]["warning_codes"]
+
+
+def test_unsupported_text_after_a_title_rejects_the_whole_sentence(monkeypatch) -> None:
+    kept = "The pier was 40 feet long."
+    joined = "Dr. Lee measured the tide at 9 meters."
+    unit = f"{kept} {joined}"
+    summary = SummaryNode.model_validate({
+        "summary": unit,
+        "content_units": [
+            {"text": unit, "kind": "fact", "evidence": [], "qualification": None, "uncertain": False}
+        ],
+        "entities": [], "qualifications": [], "contradictions": [],
+        "quotations": [], "provenance": ["D000001"], "level": 0,
+    })
+    checked = []
+
+    def verify(text, **kwargs):
+        checked.append(text)
+        if text == unit:
+            claims = []
+            assessments = []
+            for claim_id, verdict, fallback, anchor in (
+                ("V01C000001", ClaimVerdict.SUPPORTED, False, "40 feet long"),
+                ("V01C000002", ClaimVerdict.SUPPORTED, False, "Dr. Lee"),
+                ("V01C000003", ClaimVerdict.INSUFFICIENTLY_SUPPORTED, False, "tide at 9 meters"),
+            ):
+                claim, assessment = _verdict(claim_id, verdict, fallback=fallback, anchor=anchor)
+                claims.append(claim)
+                assessments.append(assessment)
+            return SimpleNamespace(
+                failed=False, assessments=tuple(assessments), claims=tuple(claims), generations=()
+            )
+        return SimpleNamespace(
+            failed=False,
+            assessments=(SimpleNamespace(verdict=ClaimVerdict.SUPPORTED),),
+            claims=(),
+            generations=(),
+        )
+
+    monkeypatch.setattr("summarizer.finalization.verify_draft_once", verify)
+    draft, _ = _verified_content_unit_draft(
+        summary,
+        source_id="a" * 64,
+        source_index=None,
+        runtime=None,
+        config=VerificationConfig(enabled=True),
+        target_words=100,
+    )
+
+    assert draft == kept
+    assert "Lee" not in draft and "tide" not in draft and "Dr." not in draft
