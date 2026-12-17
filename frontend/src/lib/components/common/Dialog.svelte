@@ -119,7 +119,7 @@
 		<div class="surface">
 			<header class="dialog-header">
 				<h2 id="{id}-title">{title}</h2>
-				<button title="Close this dialog (Escape)"
+				<button title={dismissible ? 'Close this dialog (Escape)' : 'Wait for this to finish before closing'}
 					type="button"
 					class="button ghost icon"
 					aria-label="Close"
