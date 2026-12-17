@@ -455,52 +455,6 @@ def test_folding_does_not_accept_a_changed_word_half_a_ligature_or_a_superscript
         _one_claim_findings([quote], _HYPHENATED_PDF_PASSAGE)
 
 
-# PDF import keeps each page's running header (page number and title) on the
-# line after the page marker, so a sentence crossing the page break has the
-# header inside it. A model copying the sentence leaves it out.
-_HEADED_PASSAGE = (
-    "The estimate tends to\n\n--- Page 7 ---\n\n182 Part Two Methods\n"
-    "overstate the error. Then\n--- Page 8 ---\nPart Two Methods 183\nit stops."
-)
-
-
-@pytest.mark.parametrize(
-    ("quote", "recorded"),
-    (
-        (
-            "The estimate tends to overstate the error.",
-            "The estimate tends to\n\n--- Page 7 ---\n\n182 Part Two Methods\noverstate the error.",
-        ),
-        ("Then it stops.", "Then\n--- Page 8 ---\nPart Two Methods 183\nit stops."),
-        # Quoting the header itself still works.
-        ("182 Part Two Methods overstate", "182 Part Two Methods\noverstate"),
-    ),
-)
-def test_a_quote_leaving_out_a_running_header_after_a_page_marker_is_recorded_as_the_source_text(
-    quote, recorded
-) -> None:
-    findings = _one_claim_findings([quote], _HEADED_PASSAGE)
-
-    assert findings[0].verdict is ClaimVerdict.SUPPORTED
-    assert findings[0].exact_quotes == (recorded,)
-
-
-@pytest.mark.parametrize(
-    ("quote", "passage"),
-    (
-        ("The estimate tends to overstate the error.", "The estimate tends to\n182 Part Two Methods\noverstate the error."),
-        # A body line after the marker that ends a sentence is not a header.
-        ("It rose. Then it fell.", "It rose.\n--- Page 3 ---\nBy 2001 it was 5.\nThen it fell."),
-        # A body line with no page number at either end is not a header.
-        ("The cost of the plan", "The cost\n--- Page 3 ---\nof the old\nof the plan"),
-        ("The estimate tends to understate the error.", _HEADED_PASSAGE),
-    ),
-)
-def test_only_a_running_header_right_after_a_page_marker_may_be_left_out(quote, passage) -> None:
-    with pytest.raises(VerificationResponseError, match="quote not in evidence"):
-        _one_claim_findings([quote], passage)
-
-
 # A PDF text layer writes a hat as a spacing circumflex before or after its
 # letter, a lunate epsilon, and a subscript on its own line.
 _MATH_PASSAGE = "We set \u02c6\u03b1 = \u03b2\u02c60 + \u03f5, so \u03c32\nX + y\u02c6 is small and \u02c6y rises."
@@ -552,3 +506,49 @@ def test_two_quotes_of_the_same_source_text_count_once() -> None:
     )
 
     assert findings[0].exact_quotes == ("it didn\u2019t\n\nbend.",)
+
+
+@pytest.mark.parametrize(
+    ("quote", "passage"),
+    (
+        ("Sales rose to 1245 stores.", "Sales rose to 12\n45 stores."),
+        ("rate was 3.5 percent", "the rate was 3.\n5 percent"),
+        ("total 1245", "total 12\n--- Page 3 ---\n45"),
+        ("total 1245", "total 12 45"),
+    ),
+)
+def test_a_line_break_between_numbers_is_not_closed_into_a_new_number(quote, passage) -> None:
+    with pytest.raises(VerificationResponseError, match="quote not in evidence"):
+        _one_claim_findings([quote], passage)
+
+
+@pytest.mark.parametrize(
+    ("quote", "passage"),
+    (
+        (
+            "Revenue did not grow in 2020.",
+            "Revenue did not grow in\n--- Page 3 ---\n2019 but it did grow in\n2020.",
+        ),
+        (
+            "The fee is waived for members.",
+            "The fee is\n--- Page 9 ---\nnot charged to anyone under 18\nwaived for members.",
+        ),
+    ),
+)
+def test_a_line_after_a_page_marker_is_never_left_out_of_a_quote(quote, passage) -> None:
+    with pytest.raises(VerificationResponseError, match="quote not in evidence"):
+        _one_claim_findings([quote], passage)
+
+
+@pytest.mark.parametrize(
+    ("quote", "passage"),
+    (
+        # A plain space next to a digit is not a line break and stays.
+        ("the variance σ2X grows", "the variance σ2 X grows"),
+        # A hat after a letter belongs to that letter, not to the next one.
+        ("xβ̂ = 1", "xˆβ = 1"),
+    ),
+)
+def test_math_forms_do_not_close_a_space_or_move_a_hat_off_its_letter(quote, passage) -> None:
+    with pytest.raises(VerificationResponseError, match="quote not in evidence"):
+        _one_claim_findings([quote], passage)
