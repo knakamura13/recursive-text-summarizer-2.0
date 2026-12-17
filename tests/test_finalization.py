@@ -1404,8 +1404,18 @@ def test_an_unsupported_sentence_is_rewritten_from_its_evidence_once_before_it_i
     audit = json.loads(audit_path.read_text(encoding="utf-8"))
     assert [item["pass_index"] for item in audit["verification"]["passes"]] == [1, 2]
     assert audit["publication"]["kind"] == "verified_subset"
+    # The sentence whose rewrite published is rewritten, not removed. The one
+    # whose rewrite was dropped stays removed, and so does its rewrite.
     removed = [item["text"] for item in audit["publication"]["removed_sentences"]]
-    assert removed == [_EMBELLISHED, _INVENTED, "Fishermen celebrated with songs."]
+    assert removed == [_INVENTED, "Fishermen celebrated with songs."]
+    assert audit["publication"]["rewritten_sentences"] == [{
+        "original_text": _EMBELLISHED,
+        "original_verdict": "insufficiently_supported",
+        "replacement_text": _FERRY,
+    }]
+    preservation = audit["publication"]["preservation"]
+    assert preservation["removed_sentences"] == 2
+    assert preservation["rewritten_sentences"] == 1
     usage = {item["prompt_version"] for item in audit["verification"]["usage"]
              if item["phase"] == "repair"}
     assert usage == {"verification-rewrite/3"}
@@ -1439,9 +1449,43 @@ def test_an_unusable_rewrite_costs_only_its_own_sentence(tmp_path, unusable) -> 
     audit = json.loads(audit_path.read_text(encoding="utf-8"))
     assert [item["pass_index"] for item in audit["verification"]["passes"]] == [1, 2]
     removed = [item["text"] for item in audit["publication"]["removed_sentences"]]
-    assert removed == [_EMBELLISHED, _INVENTED]
+    assert removed == [_INVENTED]
+    rewritten = audit["publication"]["rewritten_sentences"]
+    assert [(item["original_text"], item["replacement_text"]) for item in rewritten] == [
+        (_EMBELLISHED, _FERRY)
+    ]
     assert "rewrite_unusable" in audit["verification"]["warning_codes"]
     assert "repair_failed" not in audit["verification"]["warning_codes"]
+
+
+def test_a_published_rewrite_is_not_reported_as_removed(tmp_path) -> None:
+    run, provider, audit_path = _finalize_draft(
+        tmp_path,
+        source=f"{_KEPT} {_FERRY}",
+        draft=f"{_KEPT} {_EMBELLISHED}",
+        decide=_supported_when_quoted,
+        rewrite=lambda text: _FERRY,
+    )
+
+    result = run()
+
+    # Every sentence publishes, one in its rewritten wording, so nothing was removed.
+    assert result.text == f"{_KEPT} {_FERRY}"
+    audit = json.loads(audit_path.read_text(encoding="utf-8"))
+    publication = audit["publication"]
+    assert publication["kind"] == "editorial"
+    assert [item["action"] for item in audit["verification"]["repairs"]] == ["replace"]
+    assert publication["removed_sentences"] == []
+    assert publication["rewritten_sentences"] == [{
+        "original_text": _EMBELLISHED,
+        "original_verdict": "insufficiently_supported",
+        "replacement_text": _FERRY,
+    }]
+    preservation = publication["preservation"]
+    assert preservation["published_sentences"] == 2
+    assert preservation["removed_sentences"] == 0
+    assert preservation["removed_words"] == 0
+    assert preservation["rewritten_sentences"] == 1
 
 
 def test_a_rewrite_answer_with_no_usable_record_drops_the_sentences_without_a_second_pass(
