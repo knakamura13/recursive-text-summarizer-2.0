@@ -137,7 +137,7 @@
 			<button
 				type="button"
 				class="link"
-				title="Show every node"
+				title={collapsed.size === 0 ? 'Every node is already shown' : 'Show every node'}
 				onclick={() => collapsed.clear()}
 				disabled={collapsed.size === 0}
 			>
@@ -146,7 +146,7 @@
 			<button
 				type="button"
 				class="link"
-				title="Show only the top of the tree"
+				title={allCollapsed ? 'Only the top of the tree is shown already' : 'Show only the top of the tree'}
 				onclick={collapseAll}
 				disabled={parents.length === 0 || allCollapsed}>Collapse all</button
 			>
