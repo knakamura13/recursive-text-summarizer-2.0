@@ -14,7 +14,6 @@ from enum import Enum
 from typing import Literal, TypeVar
 
 from nltk.stem.snowball import SnowballStemmer
-from nltk.tokenize.punkt import PunktSentenceTokenizer
 from pydantic import (
     BaseModel,
     ConfigDict,
@@ -44,7 +43,7 @@ from summarizer.runtime.observers import (
     get_observer,
 )
 from summarizer.safety import redact_text
-from summarizer.segmentation import CacheCoordinator
+from summarizer.segmentation import SENTENCE_TOKENIZER, CacheCoordinator
 from summarizer.tokenization import TokenCounter
 
 _SHA256 = re.compile(r"^[0-9a-f]{64}$")
@@ -735,7 +734,7 @@ def _sentence_bounds(text: str) -> list[tuple[int, int]]:
     """Punkt's sentence spans of `text`, joining a break that falls inside a
     quotation, or that follows one and comes before a lowercase letter, as in
     "Stop." she said."""
-    raw = list(PunktSentenceTokenizer().span_tokenize(text))
+    raw = list(SENTENCE_TOKENIZER.span_tokenize(text))
     quotations = _quotations(text)
     closes = {close for _, close in quotations}
     bounds: list[tuple[int, int]] = []

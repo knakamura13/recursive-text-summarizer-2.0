@@ -45,7 +45,7 @@ class SegmentationError(ValueError):
 
 
 _Cached = TypeVar("_Cached")
-SEGMENTATION_CACHE_VERSION = "segmentation/1"
+SEGMENTATION_CACHE_VERSION = "segmentation/2"
 
 
 @dataclass(frozen=True)
@@ -467,7 +467,11 @@ def detect_markdown_headings(text: str) -> list[MarkdownHeading]:
     return headings
 
 
-_SENTENCE_ABBREVS = {
+# Abbreviations whose period does not end a sentence. Every sentence splitter
+# (segmentation, draft spans, the legacy chunker) uses this one tokenizer. "al"
+# covers "et al."; a sentence that really ends with "et al." joins the next.
+SENTENCE_ABBREVIATIONS = frozenset({
+    "al",
     "co",
     "dept",
     "dr",
@@ -488,9 +492,10 @@ _SENTENCE_ABBREVS = {
     "u.k",
     "u.s",
     "vs",
-}
-_SENTENCE_TOKENIZER = PunktSentenceTokenizer()
-_SENTENCE_TOKENIZER._params.abbrev_types.update(_SENTENCE_ABBREVS)
+})
+SENTENCE_TOKENIZER = PunktSentenceTokenizer()
+SENTENCE_TOKENIZER._params.abbrev_types.update(SENTENCE_ABBREVIATIONS)
+_SENTENCE_TOKENIZER = SENTENCE_TOKENIZER
 
 
 def _count_tokens(counter: TokenCounter, text: str) -> int:

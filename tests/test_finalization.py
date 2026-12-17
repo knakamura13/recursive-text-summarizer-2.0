@@ -1274,7 +1274,9 @@ def test_a_sentence_the_source_sentence_check_rejects_does_not_publish_on_its_fi
 def test_a_mixed_draft_publishes_only_complete_sentences_at_their_published_offsets(
     tmp_path,
 ) -> None:
-    opening = "New research shows a growing number of U.S."
+    # "A.B.C." is not a known abbreviation, so the draft splits after it (#240
+    # keeps "U.S." whole, which no longer makes a fragment).
+    opening = "New research shows a growing number of A.B.C."
     split_rest = "renters struggle with rent."
     closing = "One in five renters paid late."
 
