@@ -151,8 +151,8 @@
 				{#if summary.word_count !== null}{formatCount(summary.word_count)} words{/if}{#if summary.target_words !== null}{` of ${formatCount(summary.target_words)} targeted`}{/if}
 			</p>
 			<div class="actions">
-				<button type="button" class="button small" onclick={copy}>Copy</button>
-				<button type="button" class="button small" onclick={() => (exportOpen = true)}>Export…</button>
+				<button title="Copy the summary to the clipboard" type="button" class="button small" onclick={copy}>Copy</button>
+				<button title="Choose a format and export the summary" type="button" class="button small" onclick={() => (exportOpen = true)}>Export…</button>
 			</div>
 		</div>
 
@@ -161,7 +161,7 @@
 				<p class="notice severity-{leadNote.severity}">{leadNote.message}</p>
 				{#if moreNotes.length > 0}
 					<details class="more-notes">
-						<summary>{moreNotes.length === 1 ? '1 more note' : `${moreNotes.length} more notes`}</summary>
+						<summary title="Show or hide the other notes">{moreNotes.length === 1 ? '1 more note' : `${moreNotes.length} more notes`}</summary>
 						<ul class="notices">
 							{#each moreNotes as note (note.key)}
 								<li class="notice severity-{note.severity}">{note.message}</li>
@@ -230,7 +230,7 @@
 						<li>
 							{#if citation.start !== null && citation.end !== null}
 								{@const range = { start: citation.start, end: citation.end }}
-								<button type="button" class="citation" onclick={() => onshow(range, label)}>{label}</button>
+								<button title="Show this passage in the source text" type="button" class="citation" onclick={() => onshow(range, label)}>{label}</button>
 							{:else}
 								<span class="citation static">{label}</span>
 							{/if}
@@ -242,7 +242,7 @@
 
 		{#if summary.removed_sentences.length > 0}
 			<details class="removed">
-				<summary>
+				<summary title="Show or hide the removed sentences">
 					{summary.removed_sentences.length === 1
 						? '1 sentence was removed by verification'
 						: `${summary.removed_sentences.length} sentences were removed by verification`}

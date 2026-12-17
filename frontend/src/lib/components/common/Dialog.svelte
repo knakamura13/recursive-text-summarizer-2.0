@@ -119,7 +119,7 @@
 		<div class="surface">
 			<header class="dialog-header">
 				<h2 id="{id}-title">{title}</h2>
-				<button
+				<button title="Close this dialog (Escape)"
 					type="button"
 					class="button ghost icon"
 					aria-label="Close"

@@ -65,7 +65,7 @@
 
 <div class="tabs" class:fill role="tablist" aria-label={label}>
 	{#each items as item, index (item.id)}
-		<button
+		<button title="Show {item.label}"
 			bind:this={buttons[index]}
 			type="button"
 			role="tab"

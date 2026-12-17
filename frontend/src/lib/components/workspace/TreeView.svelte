@@ -178,7 +178,7 @@
 							class="row state-{node.state}"
 							class:selected={row.id === selected}
 							class:focused={row.id === focusId}
-							role="treeitem"
+							role="treeitem" title="Show the summary of this node"
 							aria-level={row.depth + 1}
 							aria-setsize={row.siblings}
 							aria-posinset={row.position}

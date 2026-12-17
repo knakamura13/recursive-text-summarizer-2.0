@@ -26,12 +26,12 @@
 
 <div class="controls">
 	{#if stoppable || run.state === 'stopping'}
-		<button type="button" class="button danger-outline" disabled={stopping} onclick={onstop}>
+		<button title="Stop this Run; you can resume it later" type="button" class="button danger-outline" disabled={stopping} onclick={onstop}>
 			{stopping ? 'Stopping…' : 'Stop'}
 		</button>
 	{:else}
 		{#if resumable}
-			<button
+			<button title="Continue this Run from where it stopped"
 				type="button"
 				class="button primary"
 				disabled={resumePending || blocker !== null}
@@ -41,14 +41,14 @@
 				{resumePending ? 'Resuming…' : 'Resume'}
 			</button>
 		{/if}
-		<button type="button" class="button" onclick={onnew}>Start new Run</button>
+		<button title="Open the form that starts a Run" type="button" class="button" onclick={onnew}>Start new Run</button>
 		{#if ended && run.origin === 'cli'}
 			<p class="blocked">{CLI_CONTINUE}</p>
 		{/if}
 		{#if resumable && blocker}
 			<p class="blocked" id="resume-blocked-{run.run_id}">
 				Resume is available when the active Run on
-				<a href="/documents/{encodeURIComponent(blocker.document_id)}?run={encodeURIComponent(blocker.run_id)}"
+				<a title="Open the Run that is active now" href="/documents/{encodeURIComponent(blocker.document_id)}?run={encodeURIComponent(blocker.run_id)}"
 					>{blocker.document_title}</a
 				> ends.
 			</p>

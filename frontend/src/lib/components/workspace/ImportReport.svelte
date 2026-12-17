@@ -40,7 +40,7 @@
 </script>
 
 <details class="import-report" open={warnings > 0}>
-	<summary>
+	<summary title="Show or hide the Import report">
 		<span class="title">Import report</span>
 		<span class="headline">{headline}</span>
 	</summary>

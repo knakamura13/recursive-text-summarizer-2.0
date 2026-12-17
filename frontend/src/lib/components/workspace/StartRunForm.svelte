@@ -390,7 +390,7 @@
 				{#if 'run' in reason}
 					<li class="blocked">
 						Another Run is active:
-						<a href="/documents/{encodeURIComponent(reason.run.document_id)}?run={encodeURIComponent(reason.run.run_id)}"
+						<a title="Open the Run that is active now" href="/documents/{encodeURIComponent(reason.run.document_id)}?run={encodeURIComponent(reason.run.run_id)}"
 							>{reason.run.document_title}</a
 						>{#if reason.run.progress?.stage}{`, ${stageLabel(reason.run.progress.stage)}`}{/if}{#if reason.run.progress?.eta_seconds != null}{`, ${formatEta(reason.run.progress.eta_seconds)}`}{/if}.
 						Only one Run can be active at a time.

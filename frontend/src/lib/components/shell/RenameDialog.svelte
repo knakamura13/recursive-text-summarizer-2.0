@@ -63,7 +63,7 @@
 	<form id="{id}-form" class="form" novalidate onsubmit={submit}>
 		<div class="field">
 			<label for="{id}-title">Title</label>
-			<input
+			<input title="The new title of this Document"
 				id="{id}-title"
 				type="text"
 				maxlength="300"
@@ -83,10 +83,10 @@
 		{/if}
 	</form>
 	{#snippet footer()}
-		<button type="button" class="button" disabled={busy} onclick={() => (open = false)}>
+		<button title="Close without renaming" type="button" class="button" disabled={busy} onclick={() => (open = false)}>
 			Cancel
 		</button>
-		<button type="submit" form="{id}-form" class="button primary" disabled={busy}>
+		<button title="Save the new title" type="submit" form="{id}-form" class="button primary" disabled={busy}>
 			{#if busy}<Spinner size="sm" label="" />{/if}
 			Save
 		</button>

@@ -36,17 +36,17 @@
 </script>
 
 <header class="app-header">
-	<a class="brand" href="/" aria-label="Recursive Summarizer, Library"><span class="mark" aria-hidden="true">¶</span><span class="brand-name">Recursive Summarizer</span></a>
+	<a title="Go to the Library" class="brand" href="/" aria-label="Recursive Summarizer, Library"><span class="mark" aria-hidden="true">¶</span><span class="brand-name">Recursive Summarizer</span></a>
 	<nav aria-label="Main">
-		<a href="/" aria-current={path === '/' ? 'page' : undefined} class:section={path.startsWith('/documents')}
+		<a title="Show every Document in the Library" href="/" aria-current={path === '/' ? 'page' : undefined} class:section={path.startsWith('/documents')}
 			>Library</a
 		>
-		<a href="/settings" aria-current={path.startsWith('/settings') ? 'page' : undefined}>Settings</a>
+		<a title="Change the model servers and the defaults for new Runs" href="/settings" aria-current={path.startsWith('/settings') ? 'page' : undefined}>Settings</a>
 	</nav>
 	{#if run || importingCount > 0}
 		<div class="activity">
 			{#if run}
-				<a
+				<a title="Open the active Run"
 					class="run"
 					href={runHref}
 					aria-label="Active Run: {run.document_title}. {runStage}{runEta ? `, ${runEta}` : ''}"
@@ -60,7 +60,7 @@
 				</a>
 			{/if}
 			{#if importingCount > 0}
-				<a class="importing" href="/">Importing {importingCount}</a>
+				<a title="Go to the Library" class="importing" href="/">Importing {importingCount}</a>
 			{/if}
 		</div>
 	{/if}

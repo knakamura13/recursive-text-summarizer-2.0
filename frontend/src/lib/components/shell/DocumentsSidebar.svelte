@@ -22,8 +22,8 @@
 
 <aside class="sidebar" aria-label="Library">
 	<div class="head">
-		<h2><a href="/">Library</a></h2>
-		<button type="button" class="button small" onclick={() => (importOpen = true)}>Import</button>
+		<h2><a title="Go to the Library" href="/">Library</a></h2>
+		<button title="Import files as new Documents" type="button" class="button small" onclick={() => (importOpen = true)}>Import</button>
 	</div>
 	<input
 		type="search"

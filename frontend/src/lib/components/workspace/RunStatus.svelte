@@ -159,7 +159,7 @@
 			{/if}
 			{#if run.failure.detail}
 				<details>
-					<summary>Error details</summary>
+					<summary title="Show or hide the full error">Error details</summary>
 					<pre>{run.failure.detail}</pre>
 				</details>
 			{/if}

@@ -128,10 +128,10 @@
 			{/if}
 		</div>
 		<div class="actions">
-			<button type="button" class="button primary" onclick={() => (importOpen = true)}>
+			<button title="Import files as new Documents" type="button" class="button primary" onclick={() => (importOpen = true)}>
 				Import files
 			</button>
-			<button type="button" class="button" onclick={() => (pasteOpen = true)}>Paste text</button>
+			<button title="Paste text to import it as a new Document" type="button" class="button" onclick={() => (pasteOpen = true)}>Paste text</button>
 		</div>
 	</header>
 
@@ -183,7 +183,7 @@
 					title="No Documents match “{documents.search.trim()}”"
 					message="The filter looks at titles and file names."
 				>
-					<button type="button" class="button" onclick={() => (documents.search = '')}>
+					<button title="Show every Document again" type="button" class="button" onclick={() => (documents.search = '')}>
 						Clear filter
 					</button>
 				</EmptyState>
@@ -192,10 +192,10 @@
 					title="Your library is empty"
 					message="Import a file or paste text to summarize it. You can also drop files anywhere on this page."
 				>
-					<button type="button" class="button primary" onclick={() => (importOpen = true)}>
+					<button title="Import files as new Documents" type="button" class="button primary" onclick={() => (importOpen = true)}>
 						Import files
 					</button>
-					<button type="button" class="button" onclick={() => (pasteOpen = true)}>
+					<button title="Paste text to import it as a new Document" type="button" class="button" onclick={() => (pasteOpen = true)}>
 						Paste text
 					</button>
 				</EmptyState>
@@ -205,7 +205,7 @@
 				{#each sorted as document (document.document_id)}
 					<li class="row" data-import-state={document.import_state}>
 						<div class="summary">
-							<a class="title" href="/documents/{encodeURIComponent(document.document_id)}">
+							<a title="Open this Document" class="title" href="/documents/{encodeURIComponent(document.document_id)}">
 								{document.title}
 							</a>
 							<p class="meta">
@@ -261,13 +261,13 @@
 						</div>
 
 						<div class="row-actions">
-							<button
+							<button title="Change the title of this Document"
 								type="button"
 								class="button small ghost"
 								aria-label="Rename “{document.title}”"
 								onclick={() => askRename(document)}>Rename</button
 							>
-							<button
+							<button title="Delete this Document and its Runs"
 								type="button"
 								class="button small ghost delete"
 								aria-label="Delete “{document.title}”"
