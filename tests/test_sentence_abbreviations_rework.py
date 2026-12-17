@@ -193,3 +193,16 @@ def test_segmentation_and_legacy_chunker_keep_the_base_splitter():
     assert SEGMENTATION_CACHE_VERSION == "segmentation/1"
     assert "al" not in _SENTENCE_ABBREVS
     assert len(default_sentence_tokenizer("Work by Tasker et al. Tides rose.")) == 2
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "Prices rose vs. Wages fell.",
+        "The rule had one exception, i.e. The fee stayed.",
+    ],
+)
+def test_draft_splits_after_vs_and_ie_as_on_cc33504(text):
+    spans = split_draft_spans(text, pass_index=1)
+    assert len(spans) == 2
+    assert "".join(span.text for span in spans) == text
