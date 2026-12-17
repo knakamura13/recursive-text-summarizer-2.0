@@ -455,6 +455,97 @@ def test_folding_does_not_accept_a_changed_word_half_a_ligature_or_a_superscript
         _one_claim_findings([quote], _HYPHENATED_PDF_PASSAGE)
 
 
+# PDF import keeps each page's running header (page number and title) on the
+# line after the page marker, so a sentence crossing the page break has the
+# header inside it. A model copying the sentence leaves it out.
+_HEADED_PASSAGE = (
+    "The estimate tends to\n\n--- Page 7 ---\n\n182 Part Two Methods\n"
+    "overstate the error. Then\n--- Page 8 ---\nPart Two Methods 183\nit stops."
+)
+
+
+@pytest.mark.parametrize(
+    ("quote", "recorded"),
+    (
+        (
+            "The estimate tends to overstate the error.",
+            "The estimate tends to\n\n--- Page 7 ---\n\n182 Part Two Methods\noverstate the error.",
+        ),
+        ("Then it stops.", "Then\n--- Page 8 ---\nPart Two Methods 183\nit stops."),
+        # Quoting the header itself still works.
+        ("182 Part Two Methods overstate", "182 Part Two Methods\noverstate"),
+    ),
+)
+def test_a_quote_leaving_out_a_running_header_after_a_page_marker_is_recorded_as_the_source_text(
+    quote, recorded
+) -> None:
+    findings = _one_claim_findings([quote], _HEADED_PASSAGE)
+
+    assert findings[0].verdict is ClaimVerdict.SUPPORTED
+    assert findings[0].exact_quotes == (recorded,)
+
+
+@pytest.mark.parametrize(
+    ("quote", "passage"),
+    (
+        ("The estimate tends to overstate the error.", "The estimate tends to\n182 Part Two Methods\noverstate the error."),
+        # A body line after the marker that ends a sentence is not a header.
+        ("It rose. Then it fell.", "It rose.\n--- Page 3 ---\nBy 2001 it was 5.\nThen it fell."),
+        # A body line with no page number at either end is not a header.
+        ("The cost of the plan", "The cost\n--- Page 3 ---\nof the old\nof the plan"),
+        ("The estimate tends to understate the error.", _HEADED_PASSAGE),
+    ),
+)
+def test_only_a_running_header_right_after_a_page_marker_may_be_left_out(quote, passage) -> None:
+    with pytest.raises(VerificationResponseError, match="quote not in evidence"):
+        _one_claim_findings([quote], passage)
+
+
+# A PDF text layer writes a hat as a spacing circumflex before or after its
+# letter, a lunate epsilon, and a subscript on its own line.
+_MATH_PASSAGE = "We set \u02c6\u03b1 = \u03b2\u02c60 + \u03f5, so \u03c32\nX + y\u02c6 is small and \u02c6y rises."
+
+
+@pytest.mark.parametrize(
+    ("quote", "recorded"),
+    (
+        ("We set \u03b1\u0302 = \u03b2\u02c60", "We set \u02c6\u03b1 = \u03b2\u02c60"),
+        ("\u03b1\u0302 = \u03b2\u03020 + \u03b5,", "\u02c6\u03b1 = \u03b2\u02c60 + \u03f5,"),
+        ("\u03c32X + \u0177 is", "\u03c32\nX + y\u02c6 is"),
+        ("and \u0177 rises.", "and \u02c6y rises."),
+        ("so \u03c32 X", "so \u03c32\nX"),
+    ),
+)
+def test_a_quote_writing_math_in_another_unicode_form_is_recorded_as_the_source_text(
+    quote, recorded
+) -> None:
+    findings = _one_claim_findings([quote], _MATH_PASSAGE)
+
+    assert findings[0].verdict is ClaimVerdict.SUPPORTED
+    assert findings[0].exact_quotes == (recorded,)
+
+
+@pytest.mark.parametrize(
+    "quote",
+    (
+        # A letter without its hat, or a hat on another letter.
+        "We set \u03b1 = \u03b2\u02c60",
+        "We set \u03b1\u0302 = \u03b20",
+        "We set \u03b1\u0302 = \u03b2\u02c61",
+        "\u03b2\u02c60 + \u03b6,",
+        "is small and y rises.",
+        # Closing a line break up needs a digit beside it.
+        "so \u03c32X+",
+        "\u03c3 2X",
+        # A space the source does not have.
+        "\u03b2\u02c6 0",
+    ),
+)
+def test_math_forms_do_not_accept_another_letter_a_missing_hat_or_a_new_space(quote) -> None:
+    with pytest.raises(VerificationResponseError, match="quote not in evidence"):
+        _one_claim_findings([quote], _MATH_PASSAGE)
+
+
 def test_two_quotes_of_the_same_source_text_count_once() -> None:
     findings = _one_claim_findings(
         ['it didn\'t bend.', "it didn\u2019t\n\nbend."], _PASSAGE

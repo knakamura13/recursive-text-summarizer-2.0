@@ -2280,34 +2280,80 @@ _LINE_BREAK_HYPHEN = re.compile(
 # Whitespace a text layer leaves before closing punctuation, as when an italic
 # word sits on its own line ahead of its comma.
 _SPACE_BEFORE_CLOSER = re.compile(r"\s+(?=[,.;:!?)\]])")
+# The line right after a page marker when it looks like a page's running
+# header: at most 80 characters, with the page number at its start or end and
+# no sentence punctuation at its end. A sentence that crosses the page break
+# has the header inside it.
+_RUNNING_HEADER = re.compile(
+    r"[^\S\n]*\n\s*(?=[^\n]{1,80}\n)(\d+\b[^\n]*?|[^\n]*?\b\d+)[^\S\n]*\n"
+)
+_HEADER_NOT_ENDING_IN = ".!?"
+# A hat that a PDF text layer writes as a spacing circumflex (U+02C6) before or
+# after its letter ("\u02c6\u03b1", "\u03b2\u02c6"), and a model writes as a
+# combining mark (U+0302) or one precomposed letter ("\u0177").
+_SPACING_HAT = "\u02c6"
+_COMBINING_HAT = "\u0302"
+# Two forms of one math letter: lunate epsilon (U+03F5) and epsilon (U+03B5).
+_MATH_EQUIVALENTS = str.maketrans({"\u03f5": "\u03b5", _COMBINING_HAT: _SPACING_HAT})
+
+
+def _plain_characters(character: str) -> str:
+    """`character` with quote marks, dashes, ligatures and math forms made
+    plain, and a precomposed hatted letter split into its letter and a hat."""
+    decomposed = unicodedata.normalize("NFD", character)
+    if len(decomposed) > 1 and _COMBINING_HAT in decomposed:
+        character = unicodedata.normalize("NFC", decomposed.replace(_COMBINING_HAT, "")) + _SPACING_HAT
+    return character.translate(_QUOTE_EQUIVALENTS).translate(_MATH_EQUIVALENTS)
+
+
+def _hats_after_letters(characters: list[str], offsets: list[int]) -> None:
+    """Move each hat that stands before a letter, with no letter before it, to
+    after that letter, so every hat follows the letter it marks."""
+    for index in range(len(characters) - 1):
+        if (
+            characters[index] == _SPACING_HAT
+            and characters[index + 1].isalpha()
+            and (index == 0 or not characters[index - 1].isalnum())
+        ):
+            characters[index], characters[index + 1] = characters[index + 1], characters[index]
+            offsets[index], offsets[index + 1] = offsets[index + 1], offsets[index]
 
 
 def _normalized_with_offsets(
-    text: str, *, join_hyphen_breaks: bool = False
-) -> tuple[str, list[int], frozenset[int]]:
+    text: str, *, join_hyphen_breaks: bool = False, skip_running_headers: bool = False
+) -> tuple[str, list[int], frozenset[int], frozenset[int]]:
     """`text` with whitespace runs collapsed to one space and quote marks,
-    dashes and ligatures made plain, with the original offset of every
-    normalized character.
+    dashes, ligatures and math forms made plain, with the original offset of
+    every normalized character.
 
-    Page markers and whitespace before closing punctuation are left out. With
-    `join_hyphen_breaks`, a word split by a hyphen or dash at a line break is
-    joined without it ("re-\\nfitting" to "refitting"). The third value holds
-    the normalized positions where such a hyphen was taken out, so a quote may
-    still put one there ("bias-variance"). Without it, the split stays a hyphen
-    and a space, and the third value is empty.
+    Page markers and whitespace before closing punctuation are left out, and
+    with `skip_running_headers` so is a running header right after a page
+    marker. With `join_hyphen_breaks`, a word split by a hyphen or dash at a
+    line break is joined without it ("re-\\nfitting" to "refitting"). The third
+    value holds the normalized positions where such a hyphen was taken out, so
+    a quote may still put one there ("bias-variance"). Without it, the split
+    stays a hyphen and a space, and the third value is empty. The fourth value
+    holds the positions of spaces that stand for a line break next to a digit,
+    which a quote may close up ("\u03c32\\nX" as "\u03c32X").
     """
     skipped: set[int] = set()
     for pattern in (PAGE_MARKER, _SPACE_BEFORE_CLOSER):
         for match in pattern.finditer(text):
             skipped.update(range(match.start(), match.end()))
-    rejoined: list[int] = []
+    if skip_running_headers:
+        for marker in PAGE_MARKER.finditer(text):
+            header = _RUNNING_HEADER.match(text, marker.end())
+            if header and header.group(1)[-1] not in _HEADER_NOT_ENDING_IN:
+                skipped.update(range(header.start(1), header.end()))
+    rejoined: set[int] = set()
     if join_hyphen_breaks:
         for match in _LINE_BREAK_HYPHEN.finditer(text):
             skipped.add(match.start())
             skipped.update(range(*match.span(1)))
-            rejoined.append(match.end(1))
+            rejoined.add(match.end(1))
     characters: list[str] = []
     offsets: list[int] = []
+    line_breaks: set[int] = set()
     for index, character in enumerate(text):
         if index in skipped:
             continue
@@ -2315,12 +2361,25 @@ def _normalized_with_offsets(
             if characters and characters[-1] != " ":
                 characters.append(" ")
                 offsets.append(index)
+            if character == "\n" and characters and characters[-1] == " ":
+                line_breaks.add(len(characters) - 1)
             continue
-        for plain in character.translate(_QUOTE_EQUIVALENTS):
+        for plain in _plain_characters(character):
             characters.append(plain)
             offsets.append(index)
-    breaks = frozenset(bisect.bisect_left(offsets, source) for source in rejoined)
-    return "".join(characters), offsets, breaks
+    _hats_after_letters(characters, offsets)
+    breaks = frozenset(
+        position
+        for position, source in enumerate(offsets)
+        if source in rejoined and (position == 0 or offsets[position - 1] != source)
+    )
+    digit_breaks = frozenset(
+        position
+        for position in line_breaks
+        if 0 < position < len(characters) - 1
+        and (characters[position - 1].isdigit() or characters[position + 1].isdigit())
+    )
+    return "".join(characters), offsets, breaks, digit_breaks
 
 
 def _whole_characters(offsets: list[int], start: int, end: int) -> bool:
@@ -2332,25 +2391,44 @@ def _whole_characters(offsets: list[int], start: int, end: int) -> bool:
 
 
 def _find_quote(
-    normalized: str, offsets: list[int], breaks: frozenset[int], wanted: str
+    normalized: str,
+    offsets: list[int],
+    breaks: frozenset[int],
+    digit_breaks: frozenset[int],
+    wanted: str,
 ) -> tuple[int, int] | None:
     """The first span of `normalized` that `wanted` copies, or None.
 
     A hyphen in `wanted` matches a hyphen in `normalized`, or nothing at a
     position in `breaks`, where a line-end hyphen was taken out. Each line
     break is decided on its own, so one quote can keep the hyphen of
-    "bias-\\nvariance" and drop the hyphen of "de-\\npends".
+    "bias-\\nvariance" and drop the hyphen of "de-\\npends". Between two
+    other characters of `wanted`, a space in `normalized` at a position in
+    `digit_breaks` may be left out.
     """
-    pattern = re.compile(
-        "".join("(-?)" if character == "-" else re.escape(character) for character in wanted)
-    )
+    parts: list[str] = []
+    kinds: list[str] = []
+    for index, character in enumerate(wanted):
+        if character == "-":
+            parts.append("(-?)")
+            kinds.append("hyphen")
+            continue
+        if index > 0 and wanted[index - 1] not in " -" and character != " " and digit_breaks:
+            parts.append("( ?)")
+            kinds.append("gap")
+        parts.append(re.escape(character))
+    pattern = re.compile("".join(parts))
     match = pattern.search(normalized)
     while match is not None:
-        joined_only_at_breaks = all(
-            match.group(group) or match.start(group) in breaks
-            for group in range(1, (pattern.groups or 0) + 1)
+        allowed = all(
+            match.start(group) in breaks
+            if kind == "hyphen" and not match.group(group)
+            else match.start(group) in digit_breaks
+            if kind == "gap" and match.group(group)
+            else True
+            for group, kind in enumerate(kinds, start=1)
         )
-        if joined_only_at_breaks and _whole_characters(offsets, match.start(), match.end()):
+        if allowed and _whole_characters(offsets, match.start(), match.end()):
             return match.start(), match.end()
         match = pattern.search(normalized, match.start() + 1)
     return None
@@ -2364,10 +2442,14 @@ def locate_quote(quote: str, passage: str) -> str | None:
     quote marks, dashes and ligatures plain, and leave out page markers and
     whitespace before closing punctuation. A word that the passage splits with
     a hyphen or dash at a line break also matches joined, with or without the
-    hyphen, decided separately for each line break. The passage's original
-    text for that range is returned. Nothing looser counts: every other
-    character must be the same, and a match may not begin or end inside a
-    ligature.
+    hyphen, decided separately for each line break. Math forms count as one:
+    a hat written before its letter, after it, as a combining mark or in one
+    precomposed letter, and lunate epsilon with epsilon. A line break next to
+    a digit, as when a subscript sits on its own line, also matches closed up.
+    When nothing matches, a running header right after a page marker is left
+    out too. The passage's original text for that range is returned. Nothing
+    looser counts: every other character must be the same, and a match may not
+    begin or end inside a ligature.
     """
     if not quote.strip():
         return None
@@ -2376,12 +2458,17 @@ def locate_quote(quote: str, passage: str) -> str | None:
     wanted = _normalized_with_offsets(quote.strip())[0].strip()
     if not wanted:
         return None
-    views = [False, True] if _LINE_BREAK_HYPHEN.search(passage) else [False]
-    for join in views:
-        normalized, offsets, breaks = _normalized_with_offsets(passage, join_hyphen_breaks=join)
-        span = _find_quote(normalized, offsets, breaks, wanted)
-        if span is not None:
-            return passage[offsets[span[0]] : offsets[span[1] - 1] + 1]
+    joins = [False, True] if _LINE_BREAK_HYPHEN.search(passage) else [False]
+    headers = [False, True] if PAGE_MARKER.search(passage) else [False]
+    for skip in headers:
+        for join in joins:
+            normalized, offsets, breaks, digit_breaks = _normalized_with_offsets(
+                passage, join_hyphen_breaks=join, skip_running_headers=skip
+            )
+            span = _find_quote(normalized, offsets, breaks, digit_breaks, wanted)
+            if span is not None:
+                covered = offsets[span[0] : span[1]]
+                return passage[min(covered) : max(covered) + 1]
     return None
 
 
