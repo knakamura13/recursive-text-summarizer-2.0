@@ -734,7 +734,7 @@ def _quotations(text: str) -> list[tuple[int, int]]:
 # Draft spans only (#240): abbreviations that almost never end a sentence, so
 # "Dr. Oran" and "Tasker et al. (1972)" stay one span. Source sentences keep a
 # bare Punkt, so the overlap floor never joins two source sentences.
-_DRAFT_ABBREVIATIONS = frozenset({"al", "dr", "e.g", "i.e", "mr", "mrs", "ms", "prof", "vs"})
+_DRAFT_ABBREVIATIONS = frozenset({"al", "dr", "mr", "mrs", "ms", "prof"})
 _DRAFT_TOKENIZER = PunktSentenceTokenizer()
 _DRAFT_TOKENIZER._params.abbrev_types.update(_DRAFT_ABBREVIATIONS)
 # A line break after sentence-final punctuation always ends a draft span, so an

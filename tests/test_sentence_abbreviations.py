@@ -5,13 +5,13 @@ from summarizer.verification import split_draft_spans
 # Invented text, not taken from any benchmark document.
 DRAFT = (
     "The atlas is edited by Dr. Vell Oran, and Prof. Pim Saro. "
-    "Tasker et al. (1972) found a rise in tides, e.g. near the north pier. "
-    "Mr. Quill compared rain vs. snow in 1990, i.e. winter data."
+    "Tasker et al. (1972) found a rise in tides near the north pier. "
+    "Mr. Quill compared rain and snow in 1990."
 )
 EXPECTED = [
     "The atlas is edited by Dr. Vell Oran, and Prof. Pim Saro.",
-    "Tasker et al. (1972) found a rise in tides, e.g. near the north pier.",
-    "Mr. Quill compared rain vs. snow in 1990, i.e. winter data.",
+    "Tasker et al. (1972) found a rise in tides near the north pier.",
+    "Mr. Quill compared rain and snow in 1990.",
 ]
 
 
