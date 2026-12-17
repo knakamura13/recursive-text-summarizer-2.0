@@ -16,6 +16,7 @@ from __future__ import annotations
 import argparse
 import ast
 import json
+import re
 from pathlib import Path
 
 SCHEMA = "verification_claim_anchors"
@@ -23,6 +24,11 @@ SCHEMA = "verification_claim_anchors"
 
 def flat(text: str) -> str:
     return " ".join(text.split())
+
+
+def span_order(span_id: str) -> tuple[int, ...]:
+    """Order span ids by their numeric parts, so V01S2 sorts before V01S10."""
+    return tuple(int(n) for n in re.findall(r"\d+", span_id))
 
 
 def draft_spans(trace: Path) -> list[str]:
@@ -54,7 +60,7 @@ def draft_spans(trace: Path) -> list[str]:
             for item in items:
                 if isinstance(item, dict) and str(item.get("span_id", "")).startswith("V01S"):
                     spans.setdefault(item["span_id"], item["text"])
-    return [spans[key] for key in sorted(spans)]
+    return [spans[key] for key in sorted(spans, key=span_order)]
 
 
 def draft_sentences(trace: Path) -> list[str]:
