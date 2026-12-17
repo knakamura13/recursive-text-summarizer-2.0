@@ -27,6 +27,30 @@ def test_report_row_gives_length_ratio_and_removed_share() -> None:
         "draft_words": 900,
         "removed_words": 300,
         "removed_share": 0.333,
+        "rewritten_sentences": 0,
+    }
+
+
+def test_report_row_does_not_count_a_published_rewrite_as_removed() -> None:
+    score = _score_module()
+    run = {"target_words": 1000, "published_words": 1000}
+    audit = {
+        "publication": {
+            "preservation": {
+                "draft_words": 1002,
+                "published_words": 1000,
+                "removed_words": 0,
+                "rewritten_sentences": 1,
+            }
+        }
+    }
+
+    assert score.length_and_removal(run, audit) == {
+        "length_ratio": 1.0,
+        "draft_words": 1002,
+        "removed_words": 0,
+        "removed_share": 0.0,
+        "rewritten_sentences": 1,
     }
 
 
