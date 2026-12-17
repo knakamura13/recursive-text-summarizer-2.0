@@ -2313,7 +2313,7 @@ def _hats_after_letters(characters: list[str], offsets: list[int]) -> None:
 
 def _normalized_with_offsets(
     text: str, *, join_hyphen_breaks: bool = False
-) -> tuple[str, list[int], frozenset[int], frozenset[int]]:
+) -> tuple[str, list[int], frozenset[int]]:
     """`text` with whitespace runs collapsed to one space and quote marks,
     dashes, ligatures and math forms made plain, with the original offset of
     every normalized character.
@@ -2322,9 +2322,7 @@ def _normalized_with_offsets(
     line break is joined without it ("re-\\nfitting" to "refitting"). The third
     value holds the normalized positions where such a hyphen was taken out, so
     a quote may still put one there ("bias-variance"). Without it, the split
-    stays a hyphen and a space, and the third value is empty. The fourth value
-    holds the positions of spaces that stand for a line break next to a digit,
-    which a quote may close up ("\u03c32\\nX" as "\u03c32X").
+    stays a hyphen and a space, and the third value is empty.
     """
     skipped: set[int] = set()
     for pattern in (PAGE_MARKER, _SPACE_BEFORE_CLOSER):
@@ -2338,7 +2336,6 @@ def _normalized_with_offsets(
             rejoined.add(match.end(1))
     characters: list[str] = []
     offsets: list[int] = []
-    line_breaks: set[int] = set()
     for index, character in enumerate(text):
         if index in skipped:
             continue
@@ -2346,8 +2343,6 @@ def _normalized_with_offsets(
             if characters and characters[-1] != " ":
                 characters.append(" ")
                 offsets.append(index)
-            if character == "\n" and characters and characters[-1] == " ":
-                line_breaks.add(len(characters) - 1)
             continue
         for plain in _plain_characters(character):
             characters.append(plain)
@@ -2358,16 +2353,7 @@ def _normalized_with_offsets(
         for position, source in enumerate(offsets)
         if source in rejoined and (position == 0 or offsets[position - 1] != source)
     )
-    digit_breaks = frozenset(
-        position
-        for position in line_breaks
-        if 0 < position < len(characters) - 1
-        and (
-            (characters[position - 1].isdigit() and characters[position + 1].isalpha())
-            or (characters[position - 1].isalpha() and characters[position + 1].isdigit())
-        )
-    )
-    return "".join(characters), offsets, breaks, digit_breaks
+    return "".join(characters), offsets, breaks
 
 
 def _whole_characters(offsets: list[int], start: int, end: int) -> bool:
@@ -2382,7 +2368,6 @@ def _find_quote(
     normalized: str,
     offsets: list[int],
     breaks: frozenset[int],
-    digit_breaks: frozenset[int],
     wanted: str,
 ) -> tuple[int, int] | None:
     """The first span of `normalized` that `wanted` copies, or None.
@@ -2390,9 +2375,8 @@ def _find_quote(
     A hyphen in `wanted` matches a hyphen in `normalized`, or nothing at a
     position in `breaks`, where a line-end hyphen was taken out. Each line
     break is decided on its own, so one quote can keep the hyphen of
-    "bias-\\nvariance" and drop the hyphen of "de-\\npends". Between two
-    other characters of `wanted`, a space in `normalized` at a position in
-    `digit_breaks` may be left out.
+    "bias-\\nvariance" and drop the hyphen of "de-\\npends". A letter in
+    `wanted` does not match a letter that carries a hat in `normalized`.
     """
     parts: list[str] = []
     kinds: list[str] = []
@@ -2401,18 +2385,15 @@ def _find_quote(
             parts.append("(-?)")
             kinds.append("hyphen")
             continue
-        if index > 0 and wanted[index - 1] not in " -" and character != " " and digit_breaks:
-            parts.append("( ?)")
-            kinds.append("gap")
         parts.append(re.escape(character))
+        if character.isalpha() and wanted[index + 1 : index + 2] != _SPACING_HAT:
+            parts.append(f"(?!{_SPACING_HAT})")
     pattern = re.compile("".join(parts))
     match = pattern.search(normalized)
     while match is not None:
         allowed = all(
             match.start(group) in breaks
             if kind == "hyphen" and not match.group(group)
-            else match.start(group) in digit_breaks
-            if kind == "gap" and match.group(group)
             else True
             for group, kind in enumerate(kinds, start=1)
         )
@@ -2432,8 +2413,7 @@ def locate_quote(quote: str, passage: str) -> str | None:
     a hyphen or dash at a line break also matches joined, with or without the
     hyphen, decided separately for each line break. Math forms count as one:
     a hat written before its letter, after it, as a combining mark or in one
-    precomposed letter, and lunate epsilon with epsilon. A line break next to
-    a digit, as when a subscript sits on its own line, also matches closed up.
+    precomposed letter, and lunate epsilon with epsilon.
     The passage's original text for that range is returned. Nothing
     looser counts: every other character must be the same, and a match may not
     begin or end inside a ligature.
@@ -2447,10 +2427,10 @@ def locate_quote(quote: str, passage: str) -> str | None:
         return None
     joins = [False, True] if _LINE_BREAK_HYPHEN.search(passage) else [False]
     for join in joins:
-        normalized, offsets, breaks, digit_breaks = _normalized_with_offsets(
+        normalized, offsets, breaks = _normalized_with_offsets(
             passage, join_hyphen_breaks=join
         )
-        span = _find_quote(normalized, offsets, breaks, digit_breaks, wanted)
+        span = _find_quote(normalized, offsets, breaks, wanted)
         if span is not None:
             covered = offsets[span[0] : span[1]]
             return passage[min(covered) : max(covered) + 1]

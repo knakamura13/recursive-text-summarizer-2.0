@@ -456,7 +456,7 @@ def test_folding_does_not_accept_a_changed_word_half_a_ligature_or_a_superscript
 
 
 # A PDF text layer writes a hat as a spacing circumflex before or after its
-# letter, a lunate epsilon, and a subscript on its own line.
+# letter, and a lunate epsilon.
 _MATH_PASSAGE = "We set \u02c6\u03b1 = \u03b2\u02c60 + \u03f5, so \u03c32\nX + y\u02c6 is small and \u02c6y rises."
 
 
@@ -465,7 +465,7 @@ _MATH_PASSAGE = "We set \u02c6\u03b1 = \u03b2\u02c60 + \u03f5, so \u03c32\nX + y
     (
         ("We set \u03b1\u0302 = \u03b2\u02c60", "We set \u02c6\u03b1 = \u03b2\u02c60"),
         ("\u03b1\u0302 = \u03b2\u03020 + \u03b5,", "\u02c6\u03b1 = \u03b2\u02c60 + \u03f5,"),
-        ("\u03c32X + \u0177 is", "\u03c32\nX + y\u02c6 is"),
+        ("\u03c32 X + \u0177 is", "\u03c32\nX + y\u02c6 is"),
         ("and \u0177 rises.", "and \u02c6y rises."),
         ("so \u03c32 X", "so \u03c32\nX"),
     ),
@@ -550,5 +550,24 @@ def test_a_line_after_a_page_marker_is_never_left_out_of_a_quote(quote, passage)
     ),
 )
 def test_math_forms_do_not_close_a_space_or_move_a_hat_off_its_letter(quote, passage) -> None:
+    with pytest.raises(VerificationResponseError, match="quote not in evidence"):
+        _one_claim_findings([quote], passage)
+
+
+@pytest.mark.parametrize(
+    ("quote", "passage"),
+    (
+        # A letter without its hat at the end of a quote.
+        ("x = \u03b1", "x = \u02c6\u03b1 and"),
+        ("is \u03b1", "is \u02c6\u03b1"),
+        ("the \u03b1", "the \u02c6\u03b1"),
+        # A line break is never closed into a new token.
+        ("rose by 5m", "rose by 5\nm. Smith"),
+        ("in 2019a", "in 2019\na study"),
+        ("Table 3b", "Table 3\nb shows"),
+        ("costs 10x", "costs 10\nx"),
+    ),
+)
+def test_a_dropped_hat_or_a_closed_line_break_is_not_in_evidence(quote, passage) -> None:
     with pytest.raises(VerificationResponseError, match="quote not in evidence"):
         _one_claim_findings([quote], passage)
