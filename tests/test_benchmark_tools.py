@@ -218,3 +218,21 @@ def test_blind_packets_collect_rejects_bad_part(tmp_path, capsys):
     assert raised.value.code == 1
     assert "1 bad labels" in capsys.readouterr().out
     assert not (root / "runs" / "r" / "judging" / "labels" / "claude.jsonl").exists()
+
+
+def test_draft_from_trace_orders_unpadded_span_ids_numerically(tmp_path):
+    tool = load("draft_from_trace")
+    trace = tmp_path / "trace.jsonl"
+    trace.write_text(anchor_row([("V01S10", "Ten."), ("V01S2", "Two."), ("V01S1", "One.")]) + "\n", encoding="utf-8")
+    assert tool.draft_spans(trace) == ["One.", "Two.", "Ten."]
+
+
+def test_blind_packets_collect_refuses_missing_run_folder(tmp_path):
+    tool = load("blind_packets")
+    out = tmp_path / "blind"
+    write_json(out / "map.json", {"J001": {"root": str(tmp_path / "gone"), "label": "r1", "document": "d", "part": "coverage"}})
+    write_json(out / "J001.json", {"coverage_tasks": [{"task_id": "cov-1"}], "grounding_tasks": []})
+    (out / "J001.labels.jsonl").write_text(json.dumps({"task_id": "cov-1", "label": "full"}) + "\n", encoding="utf-8")
+    with pytest.raises(SystemExit, match="no runs/r1 folder"):
+        tool.main(["collect", "--dir", str(out)])
+    assert not (tmp_path / "gone").exists()

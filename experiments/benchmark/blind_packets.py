@@ -112,6 +112,9 @@ def cmd_collect(args: argparse.Namespace) -> None:
             {"task_id": row["task_id"], "label": row["label"], "judge": args.judge, "reason": row.get("reason", "")}
             for row in rows
         )
+    for root, label in accepted:
+        if not (Path(root) / "runs" / label).is_dir():
+            sys.exit(f"map.json root {root} has no runs/{label} folder; refusing to write labels")
     for (root, label), rows in accepted.items():
         path = labels_path(Path(root), label, args.stem)
         have = {row["task_id"] for row in jsonl(path)}
