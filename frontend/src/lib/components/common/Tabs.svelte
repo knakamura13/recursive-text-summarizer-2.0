@@ -116,10 +116,18 @@
 		white-space: nowrap;
 		cursor: pointer;
 		touch-action: manipulation;
+		transition:
+			color 120ms ease,
+			border-color 120ms ease;
 	}
 
 	button:hover {
 		color: var(--color-text);
+		border-bottom-color: var(--color-border-strong);
+	}
+
+	button:active {
+		color: var(--color-accent);
 	}
 
 	button[aria-selected='true'] {

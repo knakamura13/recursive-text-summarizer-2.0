@@ -403,6 +403,15 @@
 		min-height: 44px;
 		display: flex;
 		align-items: center;
+		transition: color 120ms ease;
+	}
+
+	.failure summary:hover {
+		color: var(--color-accent);
+	}
+
+	.failure summary:active {
+		opacity: 0.7;
 	}
 
 	.note {

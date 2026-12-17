@@ -400,6 +400,11 @@
 		background: var(--color-surface-elevated);
 	}
 
+	/* Held down on the row (the title link covers it), the fill goes darker than the page. */
+	.row:has(.title:active) {
+		background: var(--color-surface);
+	}
+
 	.summary {
 		display: flex;
 		flex-direction: column;

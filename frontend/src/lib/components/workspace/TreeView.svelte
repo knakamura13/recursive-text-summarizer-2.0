@@ -291,6 +291,7 @@
 		cursor: pointer;
 		font-size: 0.9rem;
 		white-space: nowrap;
+		transition: background-color 120ms ease;
 	}
 
 	.row:hover {
@@ -300,6 +301,11 @@
 	.row.selected {
 		background: var(--color-surface-elevated);
 		box-shadow: inset 2px 0 0 var(--color-accent);
+	}
+
+	.row:active,
+	.row.selected:active {
+		background: var(--color-surface-pressed);
 	}
 
 	.scroller:focus-visible .row.focused {

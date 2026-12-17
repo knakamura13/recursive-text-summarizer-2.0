@@ -383,7 +383,8 @@
 		align-items: center;
 		gap: var(--space-2) var(--space-3);
 		min-height: 3rem;
-		padding: var(--space-1) var(--space-4);
+		/* 8 px above and below keeps a button's hover fill clear of the first line of text. */
+		padding: var(--space-2) var(--space-4);
 		border-bottom: 1px solid var(--color-border);
 		font-size: 0.8125rem;
 	}

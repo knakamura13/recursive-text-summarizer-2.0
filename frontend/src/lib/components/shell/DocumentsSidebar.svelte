@@ -105,7 +105,18 @@
 
 	.head a {
 		color: inherit;
-		text-decoration: none;
+		text-decoration: underline;
+		text-decoration-color: transparent;
+		text-decoration-thickness: 1px;
+		text-underline-offset: 0.2em;
+	}
+
+	.head a:hover {
+		text-decoration-color: var(--color-accent);
+	}
+
+	.head a:active {
+		color: var(--color-accent);
 	}
 
 	nav {
@@ -135,10 +146,18 @@
 		border-radius: 0 var(--radius-sm) var(--radius-sm) 0;
 		color: inherit;
 		text-decoration: none;
+		transition:
+			background-color 120ms ease,
+			border-color 120ms ease;
 	}
 
 	li a:hover {
 		background: var(--color-surface-elevated);
+	}
+
+	li a:active,
+	li a[aria-current='page']:active {
+		background: var(--color-surface);
 	}
 
 	li a[aria-current='page'] {

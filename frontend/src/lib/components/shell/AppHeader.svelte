@@ -92,6 +92,23 @@
 		white-space: nowrap;
 		color: var(--color-text);
 		text-decoration: none;
+		transition: opacity 120ms ease;
+	}
+
+	.brand-name {
+		text-decoration: underline;
+		text-decoration-color: transparent;
+		text-decoration-thickness: 1px;
+		text-underline-offset: 0.2em;
+		transition: text-decoration-color 120ms ease;
+	}
+
+	.brand:hover .brand-name {
+		text-decoration-color: var(--color-accent);
+	}
+
+	.brand:active {
+		opacity: 0.7;
 	}
 
 	.mark {
@@ -116,16 +133,30 @@
 		font-size: 0.9375rem;
 		font-weight: 500;
 		text-decoration: none;
+		transition:
+			color 120ms ease,
+			border-color 120ms ease;
 	}
 
 	nav a:hover {
 		color: var(--color-text);
+		border-bottom-color: var(--color-border-strong);
 	}
 
 	nav a[aria-current='page'],
 	nav a.section {
 		color: var(--color-text);
 		border-bottom-color: var(--color-accent);
+	}
+
+	/* Inside a Document the Library link leads back, so it still answers the pointer. */
+	nav a.section:hover {
+		border-bottom-color: var(--color-text);
+	}
+
+	nav a:active,
+	nav a[aria-current='page']:active {
+		color: var(--color-accent);
 	}
 
 	.activity {
@@ -151,10 +182,19 @@
 		text-decoration: none;
 		white-space: nowrap;
 		font-variant-numeric: tabular-nums;
+		transition:
+			background-color 120ms ease,
+			border-color 120ms ease,
+			color 120ms ease;
 	}
 
 	.activity a:hover {
 		border-color: var(--color-border-strong);
+		color: var(--color-text);
+	}
+
+	.activity a:active {
+		background: var(--color-surface);
 		color: var(--color-text);
 	}
 

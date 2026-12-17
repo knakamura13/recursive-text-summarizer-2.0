@@ -423,6 +423,11 @@
 		background: var(--color-highlight);
 	}
 
+	.sentence:active,
+	.sentence.selected:active {
+		background: var(--color-amber-border);
+	}
+
 	.verdict-supported {
 		text-decoration: underline;
 		text-decoration-color: var(--color-success-border);
@@ -503,10 +508,18 @@
 		font: inherit;
 		font-size: 0.8125rem;
 		cursor: pointer;
+		transition:
+			background-color 120ms ease,
+			border-color 120ms ease;
 	}
 
-	.citation:hover {
+	button.citation:hover {
 		border-color: var(--color-border-strong);
+		background: var(--color-surface);
+	}
+
+	button.citation:active {
+		background: var(--color-surface-pressed);
 	}
 
 	.citation.static {
@@ -527,6 +540,15 @@
 		cursor: pointer;
 		font-size: 0.875rem;
 		color: var(--color-text-muted);
+		transition: color 120ms ease;
+	}
+
+	.removed summary:hover {
+		color: var(--color-accent);
+	}
+
+	.removed summary:active {
+		opacity: 0.7;
 	}
 
 	.removed ul {

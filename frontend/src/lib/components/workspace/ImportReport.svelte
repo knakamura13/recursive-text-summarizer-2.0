@@ -97,6 +97,15 @@
 
 	.title {
 		font-weight: 600;
+		transition: color 120ms ease;
+	}
+
+	summary:hover .title {
+		color: var(--color-accent);
+	}
+
+	summary:active {
+		opacity: 0.7;
 	}
 
 	.headline {

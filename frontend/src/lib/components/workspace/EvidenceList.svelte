@@ -64,11 +64,18 @@
 
 	button.evidence-item {
 		cursor: pointer;
+		transition:
+			background-color 120ms ease,
+			border-color 120ms ease;
 	}
 
 	button.evidence-item:hover {
 		border-color: var(--color-amber);
 		background: var(--color-amber-soft);
+	}
+
+	button.evidence-item:active {
+		background: var(--color-amber-border);
 	}
 
 	.evidence-item.static {

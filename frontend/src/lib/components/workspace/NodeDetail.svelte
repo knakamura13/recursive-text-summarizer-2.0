@@ -327,6 +327,17 @@
 		font: inherit;
 		font-size: 0.85rem;
 		cursor: pointer;
+		transition:
+			background-color 120ms ease,
+			border-color 120ms ease;
+	}
+
+	.segment:hover {
+		border-color: var(--color-success);
+	}
+
+	.segment:active {
+		background: var(--color-success-border);
 	}
 
 	.relations {
