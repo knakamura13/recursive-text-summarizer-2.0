@@ -2008,22 +2008,21 @@ def _draft_and_verify(
         strict_names=verification.strict_names,
     )
     if not verification.enabled:
-        if section is not None:
-            trimmed, trim_generations = _trim_prose(
-                final_text,
-                provider,
-                source_id=source_id,
-                model=model,
-                timeout_seconds=timeout_seconds,
-                target_words=target_words,
-                verification=verification,
-                request_limits=request_limits,
-                reserve_work=reserve_work,
-                work_prefix=section.trim_prefix,
-                owned_ids=owned_segment_ids(root),
-            )
-            compression_generations = (*compression_generations, *trim_generations)
-            final_text = trimmed if trimmed is not None else final_text
+        trimmed, trim_generations = _trim_prose(
+            final_text,
+            provider,
+            source_id=source_id,
+            model=model,
+            timeout_seconds=timeout_seconds,
+            target_words=target_words,
+            verification=verification,
+            request_limits=request_limits,
+            reserve_work=reserve_work,
+            work_prefix=_ROOT_TRIM_PREFIX if section is None else section.trim_prefix,
+            owned_ids=owned_segment_ids(root),
+        )
+        compression_generations = (*compression_generations, *trim_generations)
+        final_text = trimmed if trimmed is not None else final_text
         return _Drafted(root, editorial, compression_generations, final_text, None, None, warnings)
     if source_cores is None:
         raise ValueError("enabled verification requires root-provenance source cores")
