@@ -227,7 +227,9 @@ def test_ctrl_c_records_the_run_as_interrupted(tmp_path: Path) -> None:
     failure = json.loads(attempt["failure_json"])
     assert failure["code"] == "cli_interrupted"
     assert failure["message"] == "The command-line run was interrupted."
-    assert "command line" in failure["hint"] and "Resume" not in failure["hint"]
+    assert failure["hint"] == (
+        "Run the command again to start a new Run; with the same --cache-dir it reuses finished work."
+    )
     assert live_worker_pid(run["run_id"]) is None
 
 
@@ -239,3 +241,45 @@ def test_web_resume_of_a_cli_run_is_refused(tmp_path: Path) -> None:
         runs_service.resume_run(run["run_id"])
 
     assert refused.value.code == "run_not_resumable"
+
+
+def test_a_stop_during_compression_takes_effect_before_the_next_model_call(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    # The leaf and merge schedulers poll the stop flag only between their
+    # items; a Stop during shortening must still end the run before its next call.
+    class CompressingProvider(RecordingProvider):
+        def __init__(self) -> None:
+            super().__init__("Concise summary.")
+            self.stopped_at: int | None = None
+
+        def configure_context_window(self, model, requested, *, timeout_seconds):
+            return 32_768
+
+        def generate(self, request: GenerationRequest) -> GenerationResult:
+            result = super().generate(request)
+            if self.stopped_at is None and (request.operation_id or "").startswith("compression:"):
+                (run,) = _rows("SELECT run_id FROM runs")
+                runs_service.stop_run(run["run_id"])
+                self.stopped_at = len(self.calls)
+            return result
+
+    source = tmp_path / "long.txt"
+    source.write_text("source " * 1_200, encoding="utf-8")
+    provider = CompressingProvider()
+
+    exit_code = main(
+        [
+            "--input", str(source), "--output", str(tmp_path / "out.txt"),
+            "--provider", "ollama", "--model", "local-model", "--max-output-tokens", "12288",
+        ],
+        provider_factory=lambda _config: provider,
+        counter_factory=counter_factory,
+    )
+
+    assert provider.stopped_at is not None
+    assert len(provider.calls) == provider.stopped_at
+    assert exit_code == 1
+    assert "stopped from the web app" in capsys.readouterr().err
+    (run,) = _rows("SELECT state FROM runs")
+    assert run["state"] == "stopped"

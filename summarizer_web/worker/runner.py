@@ -585,13 +585,24 @@ class TimedProvider:
 
     It wraps the retrying provider, so a call's time includes its retries.
     Cached results never reach it, so only real model calls are timed.
+    With `should_stop`, a requested Stop raises PipelineStopped before the
+    next call, in any stage (the schedulers poll only between leaf and merge
+    items).
     """
 
-    def __init__(self, provider: ModelProvider, recorder: RunRecorder) -> None:
+    def __init__(
+        self,
+        provider: ModelProvider,
+        recorder: RunRecorder,
+        should_stop: Callable[[], bool] | None = None,
+    ) -> None:
         self._provider = provider
         self._recorder = recorder
+        self._should_stop = should_stop
 
     def generate(self, request: GenerationRequest) -> GenerationResult:
+        if self._should_stop is not None and self._should_stop():
+            raise PipelineStopped("stopped before a model call")
         token = self._recorder.on_call_started(request)
         ok = False
         try:

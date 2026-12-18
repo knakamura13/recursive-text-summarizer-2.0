@@ -200,8 +200,12 @@ class CliRecording:
         return forward
 
     def timed(self, provider: ModelProvider) -> ModelProvider:
-        """Report each model call's start and end, for the Run's ETA."""
-        return TimedProvider(provider, self.recorder)
+        """Time each model call for the Run's ETA, and honour a Stop before each call.
+
+        Nothing kills a command-line run after a Stop, as the supervisor kills
+        a web worker, so the stop flag is checked here in every stage.
+        """
+        return TimedProvider(provider, self.recorder, stop_flag_path(self.run_id).exists)
 
     def _end(self, state: str, failure=None, result: PipelineResult | None = None) -> None:
         if self._ended:
