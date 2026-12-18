@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import os
 import sqlite3
 from pathlib import Path
@@ -187,7 +188,9 @@ def test_a_run_whose_process_is_gone_is_interrupted_by_reconciliation(tmp_path: 
     reconcile_on_startup()
 
     (run,) = _rows("SELECT state FROM runs")
+    (attempt,) = _rows("SELECT failure_json FROM run_attempts")
     assert run["state"] == "interrupted"
+    assert json.loads(attempt["failure_json"])["code"] == "cli_interrupted"
 
 
 def test_a_stop_from_the_web_app_stops_the_cli_run(
@@ -219,7 +222,12 @@ def test_ctrl_c_records_the_run_as_interrupted(tmp_path: Path) -> None:
         _run(tmp_path, RecordingProvider(KeyboardInterrupt()))
 
     (run,) = _rows("SELECT run_id, state FROM runs")
+    (attempt,) = _rows("SELECT failure_json FROM run_attempts")
     assert run["state"] == "interrupted"
+    failure = json.loads(attempt["failure_json"])
+    assert failure["code"] == "cli_interrupted"
+    assert failure["message"] == "The command-line run was interrupted."
+    assert "command line" in failure["hint"] and "Resume" not in failure["hint"]
     assert live_worker_pid(run["run_id"]) is None
 
 

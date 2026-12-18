@@ -36,7 +36,7 @@ from summarizer_web.ingestion.extract import ImportedText, build_report, count_w
 from summarizer_web.models.api import RunConfig
 from summarizer_web.services.documents_service import _safe_filename, _title_from_filename
 from summarizer_web.services.events_service import (
-    application_stopped_failure,
+    cli_interrupted_failure,
     record_event,
     record_run_state,
     run_directory,
@@ -256,7 +256,7 @@ class CliRecording:
     def interrupted(self) -> None:
         """Ctrl-C, or an exception the command line does not handle."""
         try:
-            failure = application_stopped_failure(self.recorder.tracker.stage)
+            failure = cli_interrupted_failure(self.recorder.tracker.stage)
         except Exception:
             failure = None
         self._end("interrupted", failure)

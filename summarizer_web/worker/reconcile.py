@@ -7,7 +7,8 @@ that outlived its application is terminated first, but only when it still
 holds the Run's worker lock, which proves the PID is that worker's (PIDs are
 reused, and the kernel releases the lock when the worker dies). A command-line
 run (origin `cli`) is not the application's worker: while it holds its lock it
-is left alone, and it records its own end.
+is left alone, and it records its own end; once its lock is free it is
+interrupted with RunFailure `cli_interrupted`.
 """
 
 from __future__ import annotations
@@ -24,6 +25,7 @@ from summarizer.finalization import PublicationError, read_published_summary
 from summarizer_web.db.connection import get_database
 from summarizer_web.services.events_service import (
     application_stopped_failure,
+    cli_interrupted_failure,
     checkpoint_manifest_path,
     end_attempt,
     latest_attempt,
@@ -117,7 +119,8 @@ def reconcile_on_startup(exclude_run_ids: Collection[str] = ()) -> None:
         elif row["state"] == "stopping":
             state, failure = "stopped", None
         else:
-            state, failure = "interrupted", application_stopped_failure(stored_stage(run_id))
+            stopped = cli_interrupted_failure if row["origin"] == "cli" else application_stopped_failure
+            state, failure = "interrupted", stopped(stored_stage(run_id))
         with db.transaction() as connection:
             attempt = latest_attempt(connection, run_id)
             if attempt is not None and end_attempt(
