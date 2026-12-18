@@ -5,6 +5,8 @@ from __future__ import annotations
 import json
 import os
 import sqlite3
+import threading
+import time
 from pathlib import Path
 
 import pytest
@@ -283,3 +285,95 @@ def test_a_stop_during_compression_takes_effect_before_the_next_model_call(
     assert "stopped from the web app" in capsys.readouterr().err
     (run,) = _rows("SELECT state FROM runs")
     assert run["state"] == "stopped"
+
+
+def _live_threads() -> set[threading.Thread]:
+    return {thread for thread in threading.enumerate() if thread.is_alive()}
+
+
+class StopOnceProvider(RecordingProvider):
+    """Asks the web app to Stop the Run on the first call whose id matches."""
+
+    def __init__(self, prefix: str, *, window: int | None = None) -> None:
+        super().__init__("Concise summary.")
+        self.prefix = prefix
+        self.window = window
+        self.stopped = threading.Event()
+        self._lock = threading.Lock()
+
+    def configure_context_window(self, model, requested, *, timeout_seconds):
+        return self.window
+
+    def generate(self, request: GenerationRequest) -> GenerationResult:
+        with self._lock:
+            result = super().generate(request)
+            operation = request.operation_id or ""
+            if operation.startswith("S"):
+                # A leaf cites its own segment.
+                payload = json.loads(result.text)
+                result = GenerationResult(
+                    json.dumps({**payload, "provenance": [operation]}), "fake", request.model
+                )
+            if not self.stopped.is_set() and (request.operation_id or "").startswith(self.prefix):
+                (run,) = _rows("SELECT run_id FROM runs")
+                runs_service.stop_run(run["run_id"])
+                self.stopped.set()
+        return result
+
+
+@pytest.mark.parametrize(
+    ("stage", "prefix", "text", "arguments", "window"),
+    [
+        (
+            "leaf",
+            "S",
+            " ".join(f"Sentence {index} says the harbor moved cargo." for index in range(200)),
+            ["--strategy", "hierarchical", "--chunk-tokens", "400", "--context-window", "100000"],
+            None,
+        ),
+        (
+            "compression",
+            "compression:",
+            "source " * 1_200,
+            ["--provider", "ollama", "--model", "local-model", "--max-output-tokens", "12288"],
+            32_768,
+        ),
+    ],
+)
+def test_a_stop_with_concurrent_requests_ends_the_run_as_stopped(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    stage: str,
+    prefix: str,
+    text: str,
+    arguments: list[str],
+    window: int | None,
+) -> None:
+    source = tmp_path / "source.txt"
+    source.write_text(text, encoding="utf-8")
+    provider = StopOnceProvider(prefix, window=window)
+    before = _live_threads()
+
+    exit_code = main(
+        [
+            "--input", str(source), "--output", str(tmp_path / "out.txt"),
+            "--max-concurrency", "4", "--cache-dir", str(tmp_path / "cache"),
+            "--run-id", f"stop-{stage}", "--audit", str(tmp_path / "audit.json"),
+            *arguments,
+        ],
+        provider_factory=lambda _config: provider,
+        counter_factory=counter_factory,
+    )
+
+    assert provider.stopped.is_set(), f"no {stage} call was made"
+    err = capsys.readouterr().err
+    assert exit_code == 1, err
+    assert "stopped from the web app" in err
+    assert "Summarization failed" not in err
+    (run,) = _rows("SELECT state FROM runs")
+    (attempt,) = _rows("SELECT state, failure_json FROM run_attempts")
+    assert (run["state"], attempt["state"], attempt["failure_json"]) == ("stopped", "stopped", None)
+    deadline = time.monotonic() + 5
+    while _live_threads() - before and time.monotonic() < deadline:
+        time.sleep(0.05)
+    assert not (_live_threads() - before), _live_threads() - before
