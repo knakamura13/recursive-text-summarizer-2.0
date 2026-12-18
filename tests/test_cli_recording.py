@@ -113,6 +113,15 @@ def test_a_second_run_of_the_same_text_reuses_its_document(tmp_path: Path) -> No
     assert len(_rows("SELECT * FROM runs WHERE origin = 'cli'")) == 2
 
 
+def test_a_recorded_run_without_audit_stores_its_audit_in_the_run_directory(tmp_path: Path) -> None:
+    assert _run(tmp_path, RecordingProvider("Cargo moved through the harbor.")) == 0
+
+    (run,) = _rows("SELECT run_id FROM runs")
+    stored = resolve_data_dir() / "runs" / run["run_id"] / "audit.json"
+    assert json.loads(stored.read_text(encoding="utf-8"))
+    assert not (tmp_path / "audit.json").exists()
+
+
 def test_no_record_writes_nothing(tmp_path: Path) -> None:
     assert _run(tmp_path, RecordingProvider(), "--no-record") == 0
 

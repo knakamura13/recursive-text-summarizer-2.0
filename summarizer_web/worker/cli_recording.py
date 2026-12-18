@@ -189,6 +189,11 @@ class CliRecording:
             should_stop=stop_flag_path(run_id).exists,
         )
 
+    @property
+    def audit_path(self) -> Path:
+        """Where the Run's audit lives, as for a web run."""
+        return run_directory(self.run_id) / "audit.json"
+
     def _while_live(self, callback):
         """Drop callbacks after the Run's end is recorded: after Ctrl-C, pipeline
         threads can still report work, which must not reopen ended nodes."""

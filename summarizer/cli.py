@@ -685,6 +685,10 @@ def main(
             return 0
         if config.record:
             recording = _start_recording(config, pipeline_config, document)
+            if recording is not None and pipeline_config.audit_path is None:
+                # The web app's summary view reads the Run's own audit, so a
+                # recorded run always writes one, as a web run does.
+                pipeline_config = replace(pipeline_config, audit_path=recording.audit_path)
         raw_provider = provider_factory(config.app)
         strategy = config.strategy
         if isinstance(raw_provider, ContextWindowProvider):
