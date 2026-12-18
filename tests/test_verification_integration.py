@@ -1399,3 +1399,39 @@ def test_a_restored_source_sentence_does_not_hide_an_unfinished_ending(tmp_path)
         for request in provider.requests
         if (request.operation_id or "").startswith("verification-")
     )
+
+
+
+def test_verification_results_cached_before_per_record_rewrites_are_not_reused(
+    tmp_path, monkeypatch
+) -> None:
+    # Results cached under verification/12 came from the all-or-nothing rewrite
+    # parse and the verification-rewrite/2 prompt; neither may be reused now.
+    stages: list[str] = []
+    original_resolve = CacheCoordinator.resolve
+
+    def recording_resolve(self, *args, **kwargs):
+        if kwargs.get("stage") == "verification":
+            stages.append(kwargs["prompt_version"])
+        return original_resolve(self, *args, **kwargs)
+
+    monkeypatch.setattr(CacheCoordinator, "resolve", recording_resolve)
+    source_index = SourceLexicalIndex(
+        entries=(
+            SourceLexicalEntry(
+                segment_id="S000001",
+                text="The source confirms the value is 41.",
+                source_order=0,
+                terms=frozenset({"42"}),
+            ),
+        )
+    )
+    _verify_with_global_cache(
+        cache_root=tmp_path / "cache",
+        source_id="a" * 64,
+        provider=VerificationPipelineProvider(verification="supported"),
+        source_index=source_index,
+    )
+
+    assert stages
+    assert "verification/12" not in stages

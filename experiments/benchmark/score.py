@@ -23,7 +23,14 @@ per document for an outside judge, whose answers go to
 `labels/<judge>.jsonl`. Hand labels go to `labels/hand.jsonl` in the same
 format. `report` writes `report.json` and `report.md` with per-document scores
 from every judge, agreement between judges (exact agreement and Cohen's kappa),
-and each judge's accuracy and leniency against the hand labels. A judge gets
+and each judge's accuracy and leniency against the hand labels. Each document
+row also gives `length_ratio` (published words over target words) and, when the
+run's audit recorded them, `draft_words`, `removed_words` and `removed_share`
+(the share of the editorial draft's words that verification removed), so a
+short summary cannot look well grounded without showing what it lost. The report
+also gives coverage by third of the source: each key point is placed by where its
+first source quote starts, so a summary that loses the middle or the end of a
+document shows it. A judge gets
 a document score only when it answered every task of that kind for the document.
 Otherwise the report shows how many it answered, such as `coverage_labeled[hand]`
 `12/40`. Every command refuses a corpus file that differs from the frozen copy.
@@ -302,6 +309,75 @@ def cmd_references(args: argparse.Namespace) -> None:
         print(f"{document['id']}: {record['published_words']} words")
 
 
+def length_and_removal(run: dict, audit: dict | None) -> dict[str, object]:
+    """Published length against the target, and what verification removed.
+
+    `removed_share` is removed words over the words of the editorial draft as it
+    entered verification. An audit without a preservation record (verification
+    off, or a run from before the record existed) adds only `length_ratio`.
+    """
+    row: dict[str, object] = {}
+    target, published = run.get("target_words"), run.get("published_words")
+    if target and published is not None:
+        row["length_ratio"] = round(published / target, 2)
+    preservation = ((audit or {}).get("publication") or {}).get("preservation")
+    if preservation:
+        draft, removed = preservation["draft_words"], preservation["removed_words"]
+        row["draft_words"] = draft
+        row["removed_words"] = removed
+        row["removed_share"] = round(removed / draft, 3) if draft else None
+    return row
+
+
+THIRDS = ("start", "middle", "end")
+
+
+def source_third(source: str, quotes: list[str]) -> str | None:
+    """The third of the source in which a key point's first located quote starts.
+
+    Whitespace is collapsed on both sides, so a quote that spans a line break
+    still matches. A key point with no quote in the source has no position.
+    """
+    flat = " ".join(source.split())
+    for quote in quotes:
+        at = flat.find(" ".join(quote.split()))
+        if at >= 0:
+            return THIRDS[min(2, at * 3 // len(flat))]
+    return None
+
+
+def key_point_thirds(root: Path, document: str) -> dict[str, str | None]:
+    """Each coverage task id of a document, mapped to its key point's source third."""
+    source_path = root / "corpus" / f"{document}.txt"
+    keypoints_path = root / "keypoints" / "final" / f"{document}.json"
+    if not source_path.exists() or not keypoints_path.exists():
+        return {}
+    source = source_path.read_text(encoding="utf-8")
+    points = json.loads(keypoints_path.read_text(encoding="utf-8"))["key_points"]
+    return {
+        f"cov:{document}:{point['id']}": source_third(source, point.get("source_quotes") or [])
+        for point in points
+    }
+
+
+def coverage_by_third(scored: list[tuple[str | None, str, str]]) -> dict[str, object]:
+    """Tier-weighted coverage of the key points in each third of the source.
+
+    `scored` holds one (third, tier, label) per key point. A third with no key
+    point scores None. Key points without a position are counted, not scored.
+    """
+    row: dict[str, object] = {}
+    for third in THIRDS:
+        group = [(tier, label) for where, tier, label in scored if where == third]
+        weight = sum(TIER_WEIGHT[tier] for tier, _ in group)
+        row[third] = round(sum(TIER_WEIGHT[tier] * VALUE[label] for tier, label in group) / weight, 3) if group else None
+        row[f"{third}_points"] = len(group)
+    unplaced = sum(where is None for where, _, _ in scored)
+    if unplaced:
+        row["unplaced_points"] = unplaced
+    return row
+
+
 def kappa(pairs: list[tuple[str, str]]) -> float | None:
     if not pairs:
         return None
@@ -324,12 +400,19 @@ def cmd_report(args: argparse.Namespace) -> None:
                 sys.exit(f"{path.name}: {row['task_id']} has label {row['label']!r}")
 
     runs = {}
+    audits: dict[str, dict | None] = {}
     for run_dir in run_dirs(args.root, args.label):
         run = json.loads((run_dir / "run.json").read_text(encoding="utf-8"))
         runs[run["document_id"]] = run
+        audit_path = run_dir / "audit.json"
+        audits[run["document_id"]] = (
+            json.loads(audit_path.read_text(encoding="utf-8")) if audit_path.exists() else None
+        )
 
     documents: dict[str, dict] = {}
+    by_third: dict[str, dict] = {}
     for document, run in runs.items():
+        thirds = key_point_thirds(args.root, document)
         row: dict[str, object] = {
             key: run.get(key)
             for key in (
@@ -337,6 +420,7 @@ def cmd_report(args: argparse.Namespace) -> None:
                 "requests", "input_tokens", "output_tokens", "published_sentences", "removed_sentences",
             )
         }
+        row.update(length_and_removal(run, audits[document]))
         for judge, labels in judges.items():
             # A score counts only a judge that answered every task of its kind
             # for this document. Otherwise the row says how many it answered, so
@@ -353,6 +437,10 @@ def cmd_report(args: argparse.Namespace) -> None:
                 row[f"coverage[{judge}]"] = round(sum(TIER_WEIGHT[t["tier"]] * VALUE[l] for t, l in covered) / weight, 3)
                 must = [l for t, l in covered if t["tier"] == "must"]
                 row[f"must_full[{judge}]"] = round(sum(l == "full" for l in must) / len(must), 3) if must else None
+                if thirds:
+                    by_third[f"{document} [{judge}]"] = coverage_by_third(
+                        [(thirds.get(i), tasks[i]["tier"], labels[i]) for i in coverage_ids]
+                    )
             if grounded and len(grounded) == len(grounding_ids):
                 row[f"grounding[{judge}]"] = round(sum(VALUE[l] for l in grounded) / len(grounded), 3)
                 row[f"unsupported[{judge}]"] = sum(l == "unsupported" for l in grounded)
@@ -392,7 +480,13 @@ def cmd_report(args: argparse.Namespace) -> None:
                     "strict": round(sum(order.index(a) < order.index(b) for a, b in pairs) / len(pairs), 3),
                 }
 
-    report = {"label": args.label, "documents": documents, "agreement": agreement, "against_hand": against_hand}
+    report = {
+        "label": args.label,
+        "documents": documents,
+        "coverage_by_source_third": by_third,
+        "agreement": agreement,
+        "against_hand": against_hand,
+    }
     (directory / "report.json").write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
     lines = [f"# Benchmark report: {args.label}", ""]
     columns = sorted({key for row in documents.values() for key in row})
@@ -400,7 +494,11 @@ def cmd_report(args: argparse.Namespace) -> None:
     lines.append("|---" * (len(columns) + 1) + "|")
     for document, row in documents.items():
         lines.append(f"| {document} | " + " | ".join(str(row.get(c, "")) for c in columns) + " |")
-    for title, table in (("Judge agreement", agreement), ("Judges against hand labels", against_hand)):
+    for title, table in (
+        ("Coverage by third of the source", by_third),
+        ("Judge agreement", agreement),
+        ("Judges against hand labels", against_hand),
+    ):
         if table:
             lines += ["", f"## {title}", ""]
             keys = sorted({k for v in table.values() for k in v})
