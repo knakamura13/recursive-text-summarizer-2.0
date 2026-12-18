@@ -159,7 +159,7 @@ def test_a_supported_sentence_whose_quotes_share_too_few_of_its_words_is_not_sup
     quote = '{"segment_id":"S000001","exact_quote":"measured value is 42"}'
     provider = Provider(
         [
-            '{"spans":[{"span_id":"V01S000001","anchors":[]},{"span_id":"V01S000002","anchors":[]}]}',
+            '{"spans":[{"span_id":"V01S000001","anchors":["The measured value is 42. "]},{"span_id":"V01S000002","anchors":[]}]}',
             '{"findings":['
             f'{{"claim_id":"V01C000001","verdict":"supported","evidence":[{quote}]}},'
             f'{{"claim_id":"V01C000002","verdict":"supported","evidence":[{quote}]}}'
@@ -243,7 +243,7 @@ def test_a_supported_sentence_with_an_unquoted_clause_is_not_supported() -> None
     whole = f'{{"segment_id":"S000001","exact_quote":"{source}"}}'
     provider = Provider(
         [
-            '{"spans":[{"span_id":"V01S000001","anchors":[]},{"span_id":"V01S000002","anchors":[]}]}',
+            '{"spans":[{"span_id":"V01S000001","anchors":["The harbour opened in May, after storms flooded the northern villages. "]},{"span_id":"V01S000002","anchors":[]}]}',
             '{"findings":['
             f'{{"claim_id":"V01C000001","verdict":"supported","evidence":[{opening}]}},'
             f'{{"claim_id":"V01C000002","verdict":"supported","evidence":[{whole}]}}'
@@ -560,7 +560,7 @@ def test_verify_once_counts_response_schema_before_decomposition_call() -> None:
 def test_verify_once_keeps_provider_provenance_per_classification_batch() -> None:
     provider = Provider(
         [
-            '{"spans":[{"span_id":"V01S000001","anchors":[]},{"span_id":"V01S000002","anchors":[]}]}',
+            '{"spans":[{"span_id":"V01S000001","anchors":["The measured value is 42. "]},{"span_id":"V01S000002","anchors":[]}]}',
             '{"findings":[{"claim_id":"V01C000001","verdict":"supported","evidence":[{"segment_id":"S000001","exact_quote":"measured value is 42"}]}]}',
             '{"findings":[{"claim_id":"V01C000002","verdict":"supported","evidence":[{"segment_id":"S000001","exact_quote":"measured value is 42"}]}]}',
         ],

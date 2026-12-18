@@ -359,7 +359,7 @@ def test_unusable_escalation_keeps_recorded_verdicts() -> None:
             self.requests = []
             self.responses = iter(
                 (
-                    '{"spans":[{"span_id":"V01S000001","anchors":[]},{"span_id":"V01S000002","anchors":[]}]}',
+                    '{"spans":[{"span_id":"V01S000001","anchors":["The value is 42. "]},{"span_id":"V01S000002","anchors":[]}]}',
                     '{"findings":[{"claim_id":"V01C000001","verdict":"supported","evidence":[{"segment_id":"S000001","exact_quote":"The value is 42."}]},{"claim_id":"V01C000002","verdict":"contradicted","evidence":[{"segment_id":"S000002","exact_quote":"The total is 99."}]}]}',
                     "not-json",
                     "not-json",

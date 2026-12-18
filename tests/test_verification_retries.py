@@ -48,10 +48,12 @@ class Responder:
     def generate(self, request: GenerationRequest) -> GenerationResult:
         if request.operation_id.startswith("verification-decompose"):
             payload = request.input_text.splitlines()[1]
-            ids = [span["span_id"] for span in json.loads(payload)]
+            texts = {span["span_id"]: span["text"] for span in json.loads(payload)}
+            ids = list(texts)
             answered = self.decompose(self._calls("decompose"), ids)
             self.asked.append(("decompose", ids, request.instructions))
-            text = json.dumps({"spans": [{"span_id": span_id, "anchors": []} for span_id in answered]})
+            # A whole-span anchor gives the same single claim as no anchor.
+            text = json.dumps({"spans": [{"span_id": span_id, "anchors": [texts[span_id]]} for span_id in answered]})
         else:
             ids = list(dict.fromkeys(_CLAIM.findall(request.input_text)))
             answered = self.classify(self._calls("classify"), ids)
@@ -137,6 +139,74 @@ def test_one_invalid_anchor_re_asks_only_its_span() -> None:
     assert "exact substring of its own span text" in decompositions[1][1]
     assert result.unresolved == ()
     assert "invalid_anchors_omitted" not in result.diagnostic_codes
+
+
+class EmptyAnchors(Responder):
+    """Answer every span of the listed decomposition calls with no anchors."""
+
+    def __init__(self, empty_calls: Callable[[int], bool]) -> None:
+        super().__init__()
+        self.empty_calls = empty_calls
+
+    def generate(self, request: GenerationRequest) -> GenerationResult:
+        generation = super().generate(request)
+        kind, _ids, _ = self.asked[-1]
+        if kind != "decompose" or not self.empty_calls(self._calls("decompose")):
+            return generation
+        body = json.loads(generation.text)
+        for span in body["spans"]:
+            span["anchors"] = []
+        return GenerationResult(json.dumps(body), generation.provider, generation.model)
+
+
+def test_an_answer_with_no_anchor_for_any_span_is_asked_again() -> None:
+    provider = EmptyAnchors(empty_calls=lambda call: call == 1)
+
+    result = verify(provider)
+
+    decompositions = [(ids, instructions) for kind, ids, instructions in provider.asked if kind == "decompose"]
+    assert [ids for ids, _ in decompositions] == [
+        [f"V01S00000{index}" for index in range(1, 7)],
+        ["V01S000001", "V01S000002", "V01S000003"],
+        ["V01S000004", "V01S000005", "V01S000006"],
+    ]
+    assert "at least one anchor" in decompositions[1][1]
+    assert result.unresolved == ()
+    assert "invalid_anchors_omitted" not in result.diagnostic_codes
+    assert [assessment.verdict for assessment in result.assessments] == [ClaimVerdict.SUPPORTED] * 6
+
+
+def test_spans_that_stay_without_anchors_keep_their_whole_span_claims() -> None:
+    provider = EmptyAnchors(empty_calls=lambda _call: True)
+
+    result = verify(provider)
+
+    decompositions = [ids for kind, ids, _ in provider.asked if kind == "decompose"]
+    # Asked whole, then in halves, then one span at a time, where an empty
+    # answer is accepted.
+    assert [len(ids) for ids in decompositions] == [6, 3, 3, 1, 1, 1, 1, 1, 1]
+    assert result.unresolved == ()
+    assert [claim.span_id for claim in result.claims] == [
+        f"V01S00000{index}" for index in range(1, 7)
+    ]
+    assert all(claim.is_fallback for claim in result.claims)
+
+
+def test_a_single_span_answer_without_anchors_is_accepted() -> None:
+    provider = EmptyAnchors(empty_calls=lambda _call: True)
+
+    result = verify_draft_once(
+        FACTS[0],
+        source_id="a" * 64,
+        source_index=SOURCE,
+        runtime=runtime(provider),
+        config=VerificationConfig(enabled=True),
+        pass_index=1,
+        terminalize_errors=True,
+    )
+
+    assert [ids for kind, ids, _ in provider.asked if kind == "decompose"] == [["V01S000001"]]
+    assert [assessment.verdict for assessment in result.assessments] == [ClaimVerdict.SUPPORTED]
 
 
 def test_never_answered_spans_are_unresolved_within_three_asks_each() -> None:
