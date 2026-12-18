@@ -69,12 +69,16 @@
 		<ul class="runs" bind:this={list}>
 			{#each runs as run (run.run_id)}
 				{@const active = isActiveRunState(run.state)}
-				{@const resumable = run.state === 'stopped' || run.state === 'failed' || run.state === 'interrupted'}
+				{@const resumable =
+					run.origin !== 'cli' && (run.state === 'stopped' || run.state === 'failed' || run.state === 'interrupted')}
 				{@const blocked = activeRun !== null && activeRun.run_id !== run.run_id}
 				<li class:current={run.run_id === selectedRunId} data-run-id={run.run_id}>
 					<div class="line">
 						<StateBadge state={run.state} size="sm" />
 						<span class="when">{runTimeLabel(run)}</span>
+						{#if run.origin === 'cli'}
+							<span class="muted-text" title="Started from the command line (main.py)">Command line</span>
+						{/if}
 						{#if run.attempt_count > 1}<span class="muted-text">{run.attempt_count} Attempts</span>{/if}
 						{#if run.run_id === selectedRunId}<span class="muted-text">(shown)</span>{/if}
 					</div>

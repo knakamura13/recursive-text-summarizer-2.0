@@ -184,6 +184,7 @@ function run(overrides: Partial<Run> = {}): Run {
 		requested_strategy: 'auto',
 		selected_strategy: 'direct',
 		config: { provider: 'ollama', model: 'm', target_words: 300, strategy: 'auto', verify: true } as RunConfig,
+		origin: 'web',
 		created_at: '2026-12-08T01:00:00Z',
 		updated_at: '2026-12-08T01:59:00Z',
 		attempt: {

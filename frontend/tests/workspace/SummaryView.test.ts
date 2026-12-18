@@ -11,6 +11,7 @@ const RUN: Run = {
 	requested_strategy: 'auto',
 	selected_strategy: null,
 	config: {} as Run['config'],
+	origin: 'web',
 	created_at: '2026-09-30T10:00:00Z',
 	updated_at: '2026-09-30T10:00:00Z',
 	attempt: null,

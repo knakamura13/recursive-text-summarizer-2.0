@@ -12,6 +12,7 @@ function makeRun(state: RunState, overrides: Partial<Run> = {}): Run {
 		requested_strategy: 'auto',
 		selected_strategy: null,
 		config: {} as Run['config'],
+		origin: 'web',
 		created_at: '2026-09-23T10:00:00Z',
 		updated_at: '2026-09-23T10:00:00Z',
 		attempt: null,
@@ -87,6 +88,21 @@ describe('RunControls', () => {
 	it('shows "Resuming…" while Resume is in flight', () => {
 		setup(makeRun('stopped'), { resumePending: true });
 		expect(screen.getByRole('button', { name: 'Resuming…' })).toBeDisabled();
+	});
+
+	it.each(['stopped', 'failed', 'interrupted'] as const)(
+		'offers no Resume for a %s command-line Run and says where to continue it',
+		(state) => {
+			setup(makeRun(state, { origin: 'cli', can_resume: false }));
+			expect(screen.queryByRole('button', { name: 'Resume' })).toBeNull();
+			expect(screen.getByRole('button', { name: 'Start new Run' })).toBeEnabled();
+			expect(screen.getByText(/started from the command line/)).toBeInTheDocument();
+		}
+	);
+
+	it('offers Stop for a running command-line Run', () => {
+		setup(makeRun('running', { origin: 'cli' }));
+		expect(screen.getByRole('button', { name: 'Stop' })).toBeEnabled();
 	});
 
 	it('offers only Start new Run for a completed Run', () => {
