@@ -8,7 +8,9 @@
 	import {
 		activeStageBar,
 		attemptLine,
+		CLI_CONTINUE,
 		describeConfig,
+		failureHint,
 		failureWhere,
 		liveElapsed,
 		liveEta,
@@ -45,6 +47,8 @@
 			: run.failure?.stage
 	);
 	const where = $derived(run.failure ? failureWhere(failureStage, run.failure.item) : null);
+	const hint = $derived(failureHint(run));
+	const cli = $derived(run.origin === 'cli');
 	const stageSummary = $derived.by(() => {
 		if (run.state === 'queued') return 'Waiting for the worker to start this Run.';
 		if (run.state === 'stopping') return 'Stopping: finished work is kept.';
@@ -149,8 +153,8 @@
 			{#if where}
 				<p class="failure-where">{where}</p>
 			{/if}
-			{#if run.failure.hint}
-				<p class="failure-hint">{run.failure.hint}</p>
+			{#if hint}
+				<p class="failure-hint">{hint}</p>
 			{/if}
 			{#if run.failure.detail}
 				<details>
@@ -160,9 +164,12 @@
 			{/if}
 		</div>
 	{:else if run.state === 'stopped'}
-		<p class="note">Stopped. Finished work is kept, and Resume continues with what is left.</p>
+		<p class="note">Stopped. Finished work is kept{cli ? '.' : ', and Resume continues with what is left.'}</p>
+		{#if cli}<p class="note">{CLI_CONTINUE}</p>{/if}
 	{:else if run.state === 'interrupted'}
-		<p class="note">The application stopped during this Run. Resume continues with what is left.</p>
+		<p class="note">
+			{cli ? `The command-line run stopped during this Run. ${CLI_CONTINUE}` : 'The application stopped during this Run. Resume continues with what is left.'}
+		</p>
 	{/if}
 </section>
 

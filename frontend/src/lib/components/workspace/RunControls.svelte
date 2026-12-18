@@ -1,5 +1,6 @@
 <script lang="ts">
 	import type { Run } from '$lib/api/types';
+	import { CLI_CONTINUE } from './runDisplay';
 
 	interface Props {
 		run: Run;
@@ -42,7 +43,7 @@
 		{/if}
 		<button type="button" class="button" onclick={onnew}>Start new Run</button>
 		{#if ended && run.origin === 'cli'}
-			<p class="blocked">This Run was started from the command line; continue it there.</p>
+			<p class="blocked">{CLI_CONTINUE}</p>
 		{/if}
 		{#if resumable && blocker}
 			<p class="blocked" id="resume-blocked-{run.run_id}">

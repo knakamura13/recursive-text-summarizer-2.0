@@ -8,7 +8,7 @@
 	import { toasts } from '$lib/stores/toasts.svelte';
 	import EvidenceList from './EvidenceList.svelte';
 	import ExportDialog from './ExportDialog.svelte';
-	import { evidenceLabel } from './runDisplay';
+	import { CLI_CONTINUE, evidenceLabel } from './runDisplay';
 
 	interface Props {
 		run: Run;
@@ -134,7 +134,7 @@
 	<EmptyState
 		title="No summary yet"
 		message={run.state === 'failed' || run.state === 'stopped' || run.state === 'interrupted'
-			? 'This Run ended before the summary was written. Resume it to finish the summary.'
+			? `This Run ended before the summary was written. ${run.origin === 'cli' ? CLI_CONTINUE : 'Resume it to finish the summary.'}`
 			: 'The summary appears here when the Run completes. Watch the Tree tab to see it being built.'}
 		headingLevel={3}
 	/>

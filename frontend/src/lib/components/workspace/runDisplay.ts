@@ -224,6 +224,15 @@ export function runAnnouncement(state: RunState, title: string): string {
 }
 
 /** Where a failed Attempt stopped: "In the Summarizing stage, on Segment 3." */
+/** What to do with an ended command-line Run, which the app does not Resume. */
+export const CLI_CONTINUE = 'This Run was started from the command line; continue it there.';
+
+/** The failure's hint, except that a command-line Run is not told to Resume here. */
+export function failureHint(run: Run): string | null {
+	const hint = run.failure?.hint ?? null;
+	return run.origin === 'cli' && hint !== null && /\bresume\b/i.test(hint) ? CLI_CONTINUE : hint;
+}
+
 export function failureWhere(stage: string | null | undefined, item: string | null | undefined): string | null {
 	if (stage && item) return `In the ${stage} stage, on ${item}.`;
 	if (stage) return `In the ${stage} stage.`;
