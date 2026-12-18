@@ -32,7 +32,13 @@ from summarizer.runtime.observers import ItemFailedError, RuntimeObserver, Stage
 from summarizer_web.config import load_paths
 from summarizer_web.db.connection import init_database
 from summarizer_web.ingestion.common import Extraction
-from summarizer_web.ingestion.extract import ImportedText, build_report, count_words
+from summarizer_web.ingestion.extract import (
+    ImportedText,
+    anchor_outline,
+    build_report,
+    count_words,
+    markdown_outline_hints,
+)
 from summarizer_web.models.api import RunConfig
 from summarizer_web.services.documents_service import _safe_filename, _title_from_filename
 from summarizer_web.services.events_service import (
@@ -105,7 +111,10 @@ def _revision_for(connection, paths, document: SourceDocument, input_path: Path)
     original.write_text(document.text, encoding="utf-8", newline="")
     canonical = write_canonical_text(directory, document.text)
     document_format = _document_format(input_path)
-    imported = ImportedText(document.text, document.source_id, None, count_words(document.text))
+    outline, unplaced = anchor_outline(document.text, markdown_outline_hints(document.text), None)
+    imported = ImportedText(
+        document.text, document.source_id, None, count_words(document.text), outline, unplaced
+    )
     report = build_report(
         Extraction(document_format, text=document.text, encoding="utf-8"),
         imported,

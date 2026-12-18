@@ -122,6 +122,22 @@ def test_a_recorded_run_without_audit_stores_its_audit_in_the_run_directory(tmp_
     assert not (tmp_path / "audit.json").exists()
 
 
+def test_a_markdown_document_entering_the_library_keeps_its_outline(tmp_path: Path) -> None:
+    source = tmp_path / "notes.md"
+    source.write_text("# Harbor\n\nCargo moved.\n\n## Docks\n\nThe port expanded.\n", encoding="utf-8")
+    assert (
+        main(
+            ["--input", str(source), "--output", str(tmp_path / "out.txt")],
+            provider_factory=lambda _config: RecordingProvider("Cargo moved."),
+            counter_factory=counter_factory,
+        )
+        == 0
+    )
+
+    (revision,) = _rows("SELECT outline_json FROM source_revisions")
+    assert [entry["title"] for entry in json.loads(revision["outline_json"])] == ["Harbor", "Docks"]
+
+
 def test_no_record_writes_nothing(tmp_path: Path) -> None:
     assert _run(tmp_path, RecordingProvider(), "--no-record") == 0
 
