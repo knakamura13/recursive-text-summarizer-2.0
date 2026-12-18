@@ -9,6 +9,7 @@
 		activeStageBar,
 		attemptLine,
 		CLI_CONTINUE,
+		CLI_RERUN,
 		describeConfig,
 		failureHint,
 		failureWhere,
@@ -168,7 +169,7 @@
 		{#if cli}<p class="note">{CLI_CONTINUE}</p>{/if}
 	{:else if run.state === 'interrupted'}
 		<p class="note">
-			{cli ? `The command-line run stopped during this Run. ${CLI_CONTINUE}` : 'The application stopped during this Run. Resume continues with what is left.'}
+			{cli ? `The command-line run stopped during this Run. ${CLI_RERUN}` : 'The application stopped during this Run. Resume continues with what is left.'}
 		</p>
 	{/if}
 </section>

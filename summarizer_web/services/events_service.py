@@ -212,7 +212,7 @@ def cli_interrupted_failure(stage: str | None = None) -> RunFailure:
         code="cli_interrupted",
         message="The command-line run was interrupted.",
         stage=stage,
-        hint="This Run was started from the command line; continue it there.",
+        hint="Run the command again to start a new Run; with the same --cache-dir it reuses finished work.",
     )
 
 

@@ -470,7 +470,9 @@ def resume_run(run_id: str) -> RunResponse:
             raise ApiError(
                 409,
                 "run_not_resumable",
-                "This Run was started from the command line; continue it there.",
+                "This Run was started from the command line, so it cannot be resumed here. "
+                "Run the command again to start a new Run; with the same --cache-dir it "
+                "reuses finished work.",
                 details={"state": run["state"]},
             )
         if run["state"] not in RESUMABLE_STATES:

@@ -6,7 +6,7 @@ import type { Run, RunFailure, RunState } from '../../src/lib/api/types';
 import RunHistory from '../../src/lib/components/workspace/RunHistory.svelte';
 import RunStatus from '../../src/lib/components/workspace/RunStatus.svelte';
 import SummaryView from '../../src/lib/components/workspace/SummaryView.svelte';
-import { CLI_CONTINUE, failureHint } from '../../src/lib/components/workspace/runDisplay';
+import { CLI_CONTINUE, CLI_RERUN, failureHint } from '../../src/lib/components/workspace/runDisplay';
 
 function makeRun(state: RunState, overrides: Partial<Run> = {}): Run {
 	return {
@@ -78,7 +78,7 @@ describe('RunStatus for a command-line Run', () => {
 
 	it.each(['stopped', 'interrupted'] as const)('does not mention Resume when %s', (state) => {
 		renderStatus(makeRun(state, { origin: 'cli' }));
-		expect(screen.getByText(/started from the command line; continue it there/)).toBeInTheDocument();
+		expect(screen.getByText((text) => text.includes(CLI_RERUN))).toBeInTheDocument();
 		expect(screen.queryByText(/Resume/)).toBeNull();
 	});
 
@@ -101,7 +101,9 @@ describe('SummaryView for a command-line Run', () => {
 				showOnSelect: false
 			}
 		});
-		expect(screen.getByText(/continue it there/)).toBeInTheDocument();
+		expect(
+			screen.getByText(`This command-line Run ended before the summary was written. ${CLI_RERUN}`)
+		).toBeInTheDocument();
 		expect(screen.queryByText(/Resume/)).toBeNull();
 	});
 });
