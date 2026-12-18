@@ -1,5 +1,6 @@
 <script lang="ts">
 	import type { Run } from '$lib/api/types';
+	import { CLI_CONTINUE } from './runDisplay';
 
 	interface Props {
 		run: Run;
@@ -17,7 +18,9 @@
 
 	const stoppable = $derived(run.state === 'queued' || run.state === 'running');
 	const stopping = $derived(run.state === 'stopping' || (stopPending && stoppable));
-	const resumable = $derived(run.state === 'stopped' || run.state === 'failed' || run.state === 'interrupted');
+	const ended = $derived(run.state === 'stopped' || run.state === 'failed' || run.state === 'interrupted');
+	// A command-line Run is continued from the command line, not resumed here.
+	const resumable = $derived(ended && run.origin !== 'cli');
 	const blocker = $derived(blockedBy && blockedBy.run_id !== run.run_id ? blockedBy : null);
 </script>
 
@@ -39,6 +42,9 @@
 			</button>
 		{/if}
 		<button type="button" class="button" onclick={onnew}>Start new Run</button>
+		{#if ended && run.origin === 'cli'}
+			<p class="blocked">{CLI_CONTINUE}</p>
+		{/if}
 		{#if resumable && blocker}
 			<p class="blocked" id="resume-blocked-{run.run_id}">
 				Resume is available when the active Run on

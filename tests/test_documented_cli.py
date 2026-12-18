@@ -42,6 +42,7 @@ def test_help_lists_every_documented_flag() -> None:
         "--resume",
         "--max-concurrency",
         "--dry-run",
+        "--no-record",
         "--preserve-sections",
         "--strategy",
         "--context-window",

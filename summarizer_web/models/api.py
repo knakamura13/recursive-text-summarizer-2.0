@@ -216,6 +216,8 @@ ImportPhase = Literal["uploading", "queued", "reading", "extracting", "ocr", "fi
 RunState = Literal[
     "queued", "running", "stopping", "stopped", "failed", "interrupted", "completed"
 ]
+# Where a Run was started: the web app, or a command-line run that records itself.
+RunOrigin = Literal["web", "cli"]
 
 
 class ImportProgress(ApiModel):
@@ -440,6 +442,7 @@ class RunResponse(ApiModel):
     requested_strategy: StrategyName
     selected_strategy: SelectedStrategy | None = None
     config: RunConfig
+    origin: RunOrigin = "web"
     created_at: str
     updated_at: str
     attempt: AttemptInfo | None = None

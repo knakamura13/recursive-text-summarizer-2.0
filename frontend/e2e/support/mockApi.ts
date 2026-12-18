@@ -215,6 +215,7 @@ export function makeRun(overrides: Partial<Run> = {}): Run {
 		requested_strategy: 'auto',
 		selected_strategy: 'hierarchical',
 		config: defaultRunConfig(),
+		origin: 'web',
 		created_at: iso(30),
 		updated_at: iso(1),
 		attempt: {

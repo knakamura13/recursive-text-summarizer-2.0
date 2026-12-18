@@ -306,6 +306,9 @@ export interface RunProgress {
 	call_paces?: CallPace[];
 }
 
+/** Where a Run was started: the web app, or a command-line run that records itself. */
+export type RunOrigin = 'web' | 'cli';
+
 export interface Run {
 	run_id: string;
 	document_id: string;
@@ -314,6 +317,7 @@ export interface Run {
 	requested_strategy: StrategyName;
 	selected_strategy: SelectedStrategy | null;
 	config: RunConfig;
+	origin: RunOrigin;
 	created_at: string;
 	updated_at: string;
 	attempt: AttemptInfo | null;

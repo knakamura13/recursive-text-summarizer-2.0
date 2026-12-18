@@ -23,6 +23,7 @@ import sys
 import threading
 import time
 import traceback
+from collections.abc import Callable
 from dataclasses import dataclass, replace
 from pathlib import Path
 
@@ -389,7 +390,9 @@ class RunRecorder:
         attempt_id: str,
         tracker: ProgressTracker,
         labeler: NodeLabeler,
+        on_error: Callable[[], None] = _print_traceback,
     ) -> None:
+        """`on_error` runs inside the `except` of a callback whose write failed."""
         self.run_id = run_id
         self.attempt_id = attempt_id
         self.tracker = tracker
@@ -400,6 +403,7 @@ class RunRecorder:
         self._dirty = False
         self._last_progress_write = float("-inf")
         self._flusher_stop = threading.Event()
+        self._on_error = on_error
 
     # Observer callbacks: they must never raise into the pipeline.
 
@@ -420,7 +424,7 @@ class RunRecorder:
                 self._dirty = True
                 return token
         except Exception:
-            _print_traceback()
+            self._on_error()
             return None
 
     def on_call_finished(self, token: int | None, *, ok: bool) -> None:
@@ -431,14 +435,14 @@ class RunRecorder:
                 self.tracker.on_call_finished(token, ok=ok)
                 self._dirty = True
         except Exception:
-            _print_traceback()
+            self._on_error()
 
     def _guarded(self, record, argument) -> None:
         try:
             with self._lock:
                 record(argument)
         except Exception:
-            _print_traceback()
+            self._on_error()
 
     def _record_stage(self, event: StageEvent) -> None:
         changed = self.tracker.on_stage(event)
@@ -506,7 +510,7 @@ class RunRecorder:
                 with get_database().transaction() as connection:
                     self._progress(connection, self._cursor, force=True)
         except Exception:
-            _print_traceback()
+            self._on_error()
 
     def start_flusher(self) -> threading.Thread:
         def flush_until_stopped() -> None:
@@ -581,13 +585,24 @@ class TimedProvider:
 
     It wraps the retrying provider, so a call's time includes its retries.
     Cached results never reach it, so only real model calls are timed.
+    With `should_stop`, a requested Stop raises PipelineStopped before the
+    next call, in any stage (the schedulers poll only between leaf and merge
+    items).
     """
 
-    def __init__(self, provider: ModelProvider, recorder: RunRecorder) -> None:
+    def __init__(
+        self,
+        provider: ModelProvider,
+        recorder: RunRecorder,
+        should_stop: Callable[[], bool] | None = None,
+    ) -> None:
         self._provider = provider
         self._recorder = recorder
+        self._should_stop = should_stop
 
     def generate(self, request: GenerationRequest) -> GenerationResult:
+        if self._should_stop is not None and self._should_stop():
+            raise PipelineStopped("stopped before a model call")
         token = self._recorder.on_call_started(request)
         ok = False
         try:

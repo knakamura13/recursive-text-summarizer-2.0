@@ -417,11 +417,16 @@ def extract_document(
     else:
         text = decoded.text
     if document_format in ("txt", "md"):
-        hints = [
-            OutlineHint(heading.title, heading.level, offset=heading.title_start)
-            for heading in detect_markdown_headings(clean_text(text))
-        ]
+        hints = markdown_outline_hints(text)
     return Extraction(document_format, text=text, encoding=decoded.encoding, notices=notices, outline_hints=hints)
+
+
+def markdown_outline_hints(text: str) -> list[OutlineHint]:
+    """Heading hints of a plain-text or Markdown source."""
+    return [
+        OutlineHint(heading.title, heading.level, offset=heading.title_start)
+        for heading in detect_markdown_headings(clean_text(text))
+    ]
 
 
 def preview_text(text: str) -> str:

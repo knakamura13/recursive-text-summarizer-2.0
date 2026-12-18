@@ -206,6 +206,16 @@ def application_stopped_failure(stage: str | None = None) -> RunFailure:
     )
 
 
+def cli_interrupted_failure(stage: str | None = None) -> RunFailure:
+    """A command-line Run that ended early: Ctrl-C, or its process died."""
+    return RunFailure(
+        code="cli_interrupted",
+        message="The command-line run was interrupted.",
+        stage=stage,
+        hint="Run the command again to start a new Run; with the same --cache-dir it reuses finished work.",
+    )
+
+
 def worker_crashed_failure(exit_code: int, stage: str | None = None) -> RunFailure:
     return RunFailure(
         code="worker_crashed",

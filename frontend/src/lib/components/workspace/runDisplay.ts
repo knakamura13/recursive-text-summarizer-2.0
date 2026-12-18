@@ -223,6 +223,16 @@ export function runAnnouncement(state: RunState, title: string): string {
 	return `${phrase} on ${title}`;
 }
 
+/** What to do after a command-line Run ends: the app does not Resume it. */
+export const CLI_RERUN = 'Run the command again to start a new Run; with the same --cache-dir it reuses finished work.';
+export const CLI_CONTINUE = `This Run was started from the command line. ${CLI_RERUN}`;
+
+/** The failure's hint, except that a command-line Run is not told to Resume here. */
+export function failureHint(run: Run): string | null {
+	const hint = run.failure?.hint ?? null;
+	return run.origin === 'cli' && hint !== null && /\bresume\b/i.test(hint) ? CLI_CONTINUE : hint;
+}
+
 /** Where a failed Attempt stopped: "In the Summarizing stage, on Segment 3." */
 export function failureWhere(stage: string | null | undefined, item: string | null | undefined): string | null {
 	if (stage && item) return `In the ${stage} stage, on ${item}.`;

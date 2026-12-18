@@ -1,4 +1,6 @@
+import os
 import socket
+import tempfile
 from collections.abc import Generator
 from contextlib import contextmanager
 import logging
@@ -9,6 +11,24 @@ from tests.support.network_guard import (
     OfflineNetworkError,
     deny_network_access,
 )
+
+
+# Command-line runs record into the web app's database by default. Point the
+# data directory at a temporary folder before any test module is imported, so
+# no test (or subprocess it starts) can reach the real user database.
+# Importing summarizer_web.main opens the database at import time, so this
+# must hold during collection, not only inside tests.
+SESSION_DATA_DIR = tempfile.mkdtemp(prefix="summarizer-test-data-")
+os.environ["SUMMARIZER_DATA_DIR"] = SESSION_DATA_DIR
+
+
+@pytest.fixture(autouse=True)
+def isolate_web_data_dir(
+    monkeypatch: pytest.MonkeyPatch, tmp_path_factory: pytest.TempPathFactory
+) -> None:
+    # Each test gets its own data directory; tests that need a specific one
+    # set SUMMARIZER_DATA_DIR again.
+    monkeypatch.setenv("SUMMARIZER_DATA_DIR", str(tmp_path_factory.mktemp("web-data")))
 
 
 @contextmanager
