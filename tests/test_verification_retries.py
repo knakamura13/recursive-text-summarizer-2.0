@@ -142,11 +142,17 @@ def test_one_invalid_anchor_re_asks_only_its_span() -> None:
 
 
 class EmptyAnchors(Responder):
-    """Answer every span of the listed decomposition calls with no anchors."""
+    """Answer spans of the listed decomposition calls with no anchors.
 
-    def __init__(self, empty_calls: Callable[[int], bool]) -> None:
+    `spans` names the span ids left without anchors; by default every span.
+    """
+
+    def __init__(
+        self, empty_calls: Callable[[int], bool], spans: frozenset[str] | None = None
+    ) -> None:
         super().__init__()
         self.empty_calls = empty_calls
+        self.spans = spans
 
     def generate(self, request: GenerationRequest) -> GenerationResult:
         generation = super().generate(request)
@@ -155,8 +161,45 @@ class EmptyAnchors(Responder):
             return generation
         body = json.loads(generation.text)
         for span in body["spans"]:
-            span["anchors"] = []
+            if self.spans is None or span["span_id"] in self.spans:
+                span["anchors"] = []
         return GenerationResult(json.dumps(body), generation.provider, generation.model)
+
+
+def test_spans_left_without_anchors_beside_anchored_spans_are_asked_again() -> None:
+    provider = EmptyAnchors(
+        empty_calls=lambda call: call == 1,
+        spans=frozenset({"V01S000002", "V01S000003", "V01S000005"}),
+    )
+
+    result = verify(provider)
+
+    decompositions = [(ids, instructions) for kind, ids, instructions in provider.asked if kind == "decompose"]
+    assert [ids for ids, _ in decompositions] == [
+        [f"V01S00000{index}" for index in range(1, 7)],
+        ["V01S000002", "V01S000003", "V01S000005"],
+    ]
+    assert "at least one anchor" in decompositions[1][1]
+    assert result.unresolved == ()
+    assert [assessment.verdict for assessment in result.assessments] == [ClaimVerdict.SUPPORTED] * 6
+
+
+def test_a_span_that_stays_without_anchors_keeps_its_whole_span_claim() -> None:
+    provider = EmptyAnchors(empty_calls=lambda _call: True, spans=frozenset({"V01S000003"}))
+
+    result = verify(provider)
+
+    decompositions = [ids for kind, ids, _ in provider.asked if kind == "decompose"]
+    assert decompositions == [
+        [f"V01S00000{index}" for index in range(1, 7)],
+        ["V01S000003"],
+    ]
+    # The span is asked alone in the second round, where an empty answer is
+    # accepted and its whole-span claim stands.
+    assert result.unresolved == ()
+    assert [claim.span_id for claim in result.claims] == [
+        f"V01S00000{index}" for index in range(1, 7)
+    ]
 
 
 def test_an_answer_with_no_anchor_for_any_span_is_asked_again() -> None:
