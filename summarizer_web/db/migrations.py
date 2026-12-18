@@ -100,6 +100,14 @@ MIGRATIONS: tuple[tuple[int, tuple[str, ...]], ...] = (
             "ALTER TABLE run_attempts ADD COLUMN call_paces_json TEXT",
         ),
     ),
+    (
+        6,
+        (
+            # Runs: where the Run was started, `web` (the app's worker) or
+            # `cli` (a command-line run recording itself).
+            "ALTER TABLE runs ADD COLUMN origin TEXT NOT NULL DEFAULT 'web'",
+        ),
+    ),
 )
 
 LATEST_VERSION = MIGRATIONS[-1][0]

@@ -5,7 +5,9 @@ manifest witnesses completed; a Run with a Stop in flight is stopped; every
 other active Run is interrupted with RunFailure `application_stopped`. A worker
 that outlived its application is terminated first, but only when it still
 holds the Run's worker lock, which proves the PID is that worker's (PIDs are
-reused, and the kernel releases the lock when the worker dies).
+reused, and the kernel releases the lock when the worker dies). A command-line
+run (origin `cli`) is not the application's worker: while it holds its lock it
+is left alone, and it records its own end.
 """
 
 from __future__ import annotations
@@ -99,13 +101,15 @@ def reconcile_on_startup(exclude_run_ids: Collection[str] = ()) -> None:
     db = get_database()
     excluded = set(exclude_run_ids)
     rows = db.fetchall(
-        "SELECT run_id, state FROM runs WHERE state IN ('queued', 'running', 'stopping')"
+        "SELECT run_id, state, origin FROM runs WHERE state IN ('queued', 'running', 'stopping')"
     )
     for row in rows:
         run_id = row["run_id"]
         if run_id in excluded:
             continue
         orphan = live_worker_pid(run_id)
+        if orphan is not None and row["origin"] == "cli":
+            continue
         if orphan is not None:
             terminate_orphan(orphan)
         if has_published_summary(run_id):

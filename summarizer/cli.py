@@ -5,6 +5,7 @@ import sys
 from collections.abc import Callable
 from dataclasses import dataclass, replace
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 from summarizer.audit import AuditPreservation
 from summarizer.budget import BudgetReport, resolve_context_window, select_strategy
@@ -21,7 +22,7 @@ from summarizer.finalization import (
     _atomic_replace,
 )
 from summarizer.compression import word_count
-from summarizer.ingestion import read_source
+from summarizer.ingestion import SourceDocument, read_source
 from summarizer.pipeline import PipelineConfig, run_pipeline
 from summarizer.providers.base import ContextWindowProvider, ModelProvider, ProviderError
 from summarizer.providers.openai import OpenAIProvider
@@ -29,11 +30,14 @@ from summarizer.providers.llamacpp import DEFAULT_LLAMACPP_HOST, LlamaCppProvide
 from summarizer.providers.ollama import OllamaProvider
 from summarizer.providers.openrouter import OpenRouterProvider
 from summarizer.providers.retrying import RetryingProvider
-from summarizer.runtime.observers import ItemFailedError
+from summarizer.runtime.observers import ItemFailedError, PipelineStopped
 from summarizer.sections import SectionOutline, build_section_tree
 from summarizer.segmentation import SegmentationConfig, detect_markdown_headings
 from summarizer.tokenization import TokenCounter, estimate_notice, resolve_token_counter
 from summarizer.verification import VerificationConfig, VerificationRuntime
+
+if TYPE_CHECKING:
+    from summarizer_web.worker.cli_recording import CliRecording
 
 
 @dataclass(frozen=True)
@@ -53,6 +57,7 @@ class ParsedConfig:
     dry_run: bool = False
     preserve_sections: bool = False
     verifier: VerifierSpec | None = None
+    record: bool = True
 
 
 DEFAULT_MODEL = "gpt-4o-mini"
@@ -63,6 +68,10 @@ DEFAULT_TARGET_WORDS = 300
 # (they implement ContextWindowProvider). A dry run contacts no provider, so
 # for these it cannot know a window that was not given explicitly.
 WINDOW_REPORTING_PROVIDERS = frozenset({"ollama", "llamacpp", "openrouter"})
+
+RECORDING_WARNING = (
+    "Recording this run in the web app failed ({error}); the run continues without it."
+)
 
 NO_HEADINGS_NOTICE = (
     "This document has no headings, so it was summarized without preserving sections."
@@ -129,6 +138,15 @@ def _parser() -> argparse.ArgumentParser:
     parser.add_argument("--timeout", type=float, default=600)
     parser.add_argument("--max-retries", type=int, default=5)
     parser.add_argument("--dry-run", action="store_true")
+    parser.add_argument(
+        "--no-record",
+        dest="record",
+        action="store_false",
+        help=(
+            "do not record this run in the web app's database; by default a run "
+            "shows in the web app with live progress"
+        ),
+    )
     parser.add_argument("--preserve-sections", action="store_true")
     parser.add_argument(
         "--target-words",
@@ -404,6 +422,7 @@ def parse_args(argv: list[str] | None = None) -> ParsedConfig:
             dry_run=args.dry_run,
             preserve_sections=args.preserve_sections,
             verifier=verifier,
+            record=args.record,
         )
     except ValueError as error:
         parser.error(str(error))
@@ -570,6 +589,22 @@ def _report_verifier_dry_run(
     print(f"Verifier context window: {window} tokens ({source})")
 
 
+def _start_recording(
+    config: ParsedConfig, pipeline: PipelineConfig, document: SourceDocument
+) -> CliRecording | None:
+    """Record the run in the web app's database, or warn once and run without it.
+
+    The web package is imported here, only when a run records.
+    """
+    try:
+        from summarizer_web.worker.cli_recording import start_cli_recording
+
+        return start_cli_recording(config, pipeline, document)
+    except Exception as error:
+        print(RECORDING_WARNING.format(error=f"{type(error).__name__}: {error}"), file=sys.stderr)
+        return None
+
+
 def main(
     argv: list[str] | None = None,
     *,
@@ -578,6 +613,7 @@ def main(
 ) -> int:
     config = parse_args(argv)
     raw_provider: ModelProvider | None = None
+    recording: CliRecording | None = None
     try:
         document = read_source(config.app.input_path)
         counter = counter_factory(config.app)
@@ -647,6 +683,8 @@ def main(
                 )
                 print(f"Sections: {len(tree.nodes)}")
             return 0
+        if config.record:
+            recording = _start_recording(config, pipeline_config, document)
         raw_provider = provider_factory(config.app)
         strategy = config.strategy
         if isinstance(raw_provider, ContextWindowProvider):
@@ -660,6 +698,8 @@ def main(
             if config.app.provider == "openrouter":
                 _report_openrouter_run(config.app, raw_provider, counter, context_window)
         provider = RetryingProvider(raw_provider, config.retry)
+        if recording is not None:
+            provider = recording.timed(provider)
         if config.verifier is not None:
             assert verifier_counter is not None
             raw_verifier = provider_factory(config.verifier.app)
@@ -694,6 +734,7 @@ def main(
             app=config.app,
             strategy=strategy,
             config=pipeline_config,
+            observer=recording.observer if recording is not None else None,
         )
         # Reliable mode publishes the summary and audit together inside the
         # pipeline. The ordinary audit remains an independent atomic file.
@@ -704,7 +745,17 @@ def main(
             print(notice, file=sys.stderr)
         if config.app.provider == "openrouter":
             _report_request_count(raw_provider)
+        if recording is not None:
+            recording.completed(
+                result, output_path=config.app.output_path, audit_path=config.pipeline.audit_path
+            )
         return 0
+    except PipelineStopped:
+        # Only a recorded run can be stopped: from the web app, via its stop flag.
+        print("Summarization stopped from the web app.", file=sys.stderr)
+        if recording is not None:
+            recording.stopped()
+        return 1
     except (
         OSError,
         ProviderError,
@@ -716,4 +767,15 @@ def main(
         print(f"Summarization failed: {error}", file=sys.stderr)
         if config.app.provider == "openrouter" and raw_provider is not None:
             _report_request_count(raw_provider)
+        if recording is not None:
+            recording.failed(error)
         return 1
+    except Exception as error:
+        if recording is not None:
+            recording.failed(error)
+        raise
+    except BaseException:
+        # Ctrl-C ends the recorded Run as interrupted.
+        if recording is not None:
+            recording.interrupted()
+        raise

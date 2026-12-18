@@ -111,6 +111,7 @@ def _to_response(
 ) -> RunResponse:
     config = _stored_config(row["config_json"])
     state = row["state"]
+    origin = "cli" if row["origin"] == "cli" else "web"
     failure = _attempt_failure(attempt)
     attempt_info = None
     if attempt is not None:
@@ -132,13 +133,16 @@ def _to_response(
             row["selected_strategy"] if row["selected_strategy"] in ("direct", "hierarchical") else None
         ),
         config=config,
+        origin=origin,
         created_at=row["created_at"],
         updated_at=row["updated_at"],
         attempt=attempt_info,
         attempt_count=row["attempt_count"],
         failure=failure,
         can_stop=state in STOPPABLE_STATES,
-        can_resume=state in RESUMABLE_STATES and not any_active,
+        # A command-line run's configuration (verifier, hosts, cache) is not all
+        # in its stored config, so only the command line can continue it.
+        can_resume=state in RESUMABLE_STATES and not any_active and origin != "cli",
         progress=progress,
     )
 
@@ -457,9 +461,18 @@ def stop_run(run_id: str) -> RunResponse:
 def resume_run(run_id: str) -> RunResponse:
     """Queue a new Attempt that redoes only the unfinished work of a stopped, failed, or interrupted Run."""
     with get_database().transaction() as connection:
-        run = connection.execute("SELECT state FROM runs WHERE run_id = ?", (run_id,)).fetchone()
+        run = connection.execute(
+            "SELECT state, origin FROM runs WHERE run_id = ?", (run_id,)
+        ).fetchone()
         if run is None:
             raise ApiError(404, "run_not_found", "Run not found.")
+        if run["origin"] == "cli":
+            raise ApiError(
+                409,
+                "run_not_resumable",
+                "This Run was started from the command line; continue it there.",
+                details={"state": run["state"]},
+            )
         if run["state"] not in RESUMABLE_STATES:
             raise ApiError(
                 409,
