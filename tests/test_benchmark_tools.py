@@ -236,3 +236,17 @@ def test_blind_packets_collect_refuses_missing_run_folder(tmp_path):
     with pytest.raises(SystemExit, match="no runs/r1 folder"):
         tool.main(["collect", "--dir", str(out)])
     assert not (tmp_path / "gone").exists()
+
+
+def test_blind_packets_prepare_refuses_a_folder_with_earlier_labels(tmp_path):
+    tool = load("blind_packets")
+    root = tmp_path / "root"
+    write_json(root / "runs" / "r" / "judging" / "packets" / "d.json", score_packet("d", 1))
+    out = tmp_path / "blind"
+    out.mkdir()
+    stale = out / "J001.labels.jsonl"
+    stale.write_text(json.dumps({"task_id": "cov:d:0", "label": "full"}) + "\n", encoding="utf-8")
+    with pytest.raises(SystemExit, match="not empty"):
+        tool.main(["prepare", "--out", str(out), f"{root}:r"])
+    assert not (out / "map.json").exists()
+    assert stale.read_text(encoding="utf-8").startswith("{")

@@ -73,6 +73,10 @@ def cmd_prepare(args: argparse.Namespace) -> None:
                     },
                 })
     random.Random(args.seed).shuffle(parts)
+    if args.out.exists() and any(args.out.iterdir()):
+        # Task ids repeat across runs, so labels left from an earlier wave
+        # would be collected as judgments of this run's sentences.
+        sys.exit(f"{args.out} is not empty; prepare each wave into a new folder")
     args.out.mkdir(parents=True, exist_ok=True)
     mapping = {}
     for index, part in enumerate(parts, 1):
