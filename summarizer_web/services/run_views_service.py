@@ -135,6 +135,11 @@ _NOTICE_TEXT: dict[str, tuple[Literal["info", "warning", "error"], str]] = {
         "info",
         "Some sentences were left out because the verifier's rewrite of them could not be used.",
     ),
+    "repair_unusable": (
+        "info",
+        "Some sentences the verifier found contradicted were left out because its "
+        "repair of them could not be used.",
+    ),
     "invalid_evidence_quotes_downgraded": (
         "info",
         "Some verifier quotes did not match the source, so they were not counted as support.",

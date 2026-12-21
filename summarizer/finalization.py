@@ -2097,22 +2097,21 @@ def _draft_and_verify(
         strict_names=verification.strict_names,
     )
     if not verification.enabled:
-        if section is not None:
-            trimmed, trim_generations = _trim_prose(
-                final_text,
-                provider,
-                source_id=source_id,
-                model=model,
-                timeout_seconds=timeout_seconds,
-                target_words=target_words,
-                verification=verification,
-                request_limits=request_limits,
-                reserve_work=reserve_work,
-                work_prefix=section.trim_prefix,
-                owned_ids=owned_segment_ids(root),
-            )
-            compression_generations = (*compression_generations, *trim_generations)
-            final_text = trimmed if trimmed is not None else final_text
+        trimmed, trim_generations = _trim_prose(
+            final_text,
+            provider,
+            source_id=source_id,
+            model=model,
+            timeout_seconds=timeout_seconds,
+            target_words=target_words,
+            verification=verification,
+            request_limits=request_limits,
+            reserve_work=reserve_work,
+            work_prefix=_ROOT_TRIM_PREFIX if section is None else section.trim_prefix,
+            owned_ids=owned_segment_ids(root),
+        )
+        compression_generations = (*compression_generations, *trim_generations)
+        final_text = trimmed if trimmed is not None else final_text
         return _Drafted(root, editorial, compression_generations, final_text, None, None, warnings)
     if source_cores is None:
         raise ValueError("enabled verification requires root-provenance source cores")
@@ -2248,8 +2247,8 @@ def _trim_prose(
 
     This is the pre-editorial compression loop (`compress_to_target`) run on the
     prose itself: light passes repeat until the prose is within the band. A
-    pass that does not shorten it, or loses a number, is discarded so a fact is
-    never dropped to reach the band, and the loop is retried until
+    pass that does not shorten it, loses a number, or ends under the band's
+    floor is discarded so a fact is never dropped to reach the band, and the loop is retried until
     `SECTION_TRIM_REJECTED_PASS_LIMIT` passes in a row are discarded.
     Returns the shorter text, or None when the prose is in or below the band or
     could not be shortened, with every request's result. `work_prefix` keeps
@@ -2276,6 +2275,7 @@ def _trim_prose(
         work_prefix=work_prefix,
         rejected_pass_limit=SECTION_TRIM_REJECTED_PASS_LIMIT,
         owned_ids=owned_ids,
+        keep_floor=True,
     )
     if compressed.passes == 0:
         return None, compressed.generations

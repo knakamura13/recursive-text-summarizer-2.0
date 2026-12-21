@@ -1623,7 +1623,9 @@ class _TrimmingVerifier(_ScriptedVerifier):
         return GenerationResult(json.dumps({"text": " ".join(kept)}), "fake", request.model)
 
 
-def _finalize_long_editorial(tmp_path, *, editorial: str, target_words: int):
+def _finalize_long_editorial(
+    tmp_path, *, editorial: str, target_words: int, verified: bool = True, provider_class=None
+):
     counter = ConservativeUtf8TokenCounter()
     source = " ".join(_STORY)
     document = ingest_text(source)
@@ -1636,7 +1638,9 @@ def _finalize_long_editorial(tmp_path, *, editorial: str, target_words: int):
         "quotations": [], "provenance": [segment.segment_id], "level": 0,
     })
     root = TreeNode("L0N0001", 0, 0, summary, (), (segment.segment_id,))
-    provider = _TrimmingVerifier(editorial, lambda claim, request: "supported")
+    provider = (provider_class or _TrimmingVerifier)(
+        editorial, lambda claim, request: "supported"
+    )
     audit_path = tmp_path / "audit.json"
     result = finalize_summary(
         summary,
@@ -1652,7 +1656,7 @@ def _finalize_long_editorial(tmp_path, *, editorial: str, target_words: int):
         audit_path=audit_path,
         counter=counter,
         source_cores={segment.segment_id: segment.text},
-        verification=VerificationConfig(enabled=True),
+        verification=VerificationConfig(enabled=verified),
         verification_context_window_tokens=10_000,
     )
     return result, provider, audit_path
@@ -2268,6 +2272,77 @@ def test_unsupported_text_after_a_title_rejects_the_whole_sentence(monkeypatch) 
 
     assert draft == kept
     assert "Lee" not in draft and "tide" not in draft and "Dr." not in draft
+
+
+class _EchoTrimmer(_ScriptedVerifier):
+    """Answers light-trim requests with the chunk unchanged."""
+
+    def generate(self, request):
+        if not request.operation_id.startswith("compression:"):
+            return super().generate(request)
+        self.requests.append(request)
+        chunk = "\n".join(request.input_text.splitlines()[1:-1])
+        return GenerationResult(json.dumps({"text": chunk}), "fake", request.model)
+
+
+def _trim_requests(provider):
+    return [r for r in provider.requests if r.operation_id.startswith("compression:")]
+
+
+def test_an_unverified_whole_document_draft_above_the_band_is_trimmed(tmp_path) -> None:
+    target = len(" ".join(_STORY[:3]).split())
+
+    result, provider, _ = _finalize_long_editorial(
+        tmp_path, editorial=" ".join(_STORY), target_words=target, verified=False
+    )
+
+    assert _trim_requests(provider)
+    assert result.text == " ".join(_STORY[:3])
+
+
+def test_an_unverified_draft_the_trim_cannot_shorten_is_published_long(tmp_path) -> None:
+    target = len(" ".join(_STORY[:3]).split())
+
+    result, provider, _ = _finalize_long_editorial(
+        tmp_path, editorial=" ".join(_STORY), target_words=target,
+        verified=False, provider_class=_EchoTrimmer,
+    )
+
+    assert _trim_requests(provider)
+    assert result.text == " ".join(_STORY)
+
+
+class _CollapsingTrimmer(_ScriptedVerifier):
+    """Answers every light-trim request with a single word."""
+
+    def generate(self, request):
+        if not request.operation_id.startswith("compression:"):
+            return super().generate(request)
+        self.requests.append(request)
+        return GenerationResult(json.dumps({"text": "Harbor."}), "fake", request.model)
+
+
+def test_an_unverified_draft_is_not_trimmed_under_the_band_floor(tmp_path) -> None:
+    target = len(" ".join(_STORY[:3]).split())
+
+    result, provider, _ = _finalize_long_editorial(
+        tmp_path, editorial=" ".join(_STORY), target_words=target,
+        verified=False, provider_class=_CollapsingTrimmer,
+    )
+
+    assert _trim_requests(provider)
+    assert result.text == " ".join(_STORY)
+
+
+def test_an_unverified_draft_inside_the_band_sends_no_trim_request(tmp_path) -> None:
+    editorial = " ".join(_STORY[:3])
+
+    result, provider, _ = _finalize_long_editorial(
+        tmp_path, editorial=editorial, target_words=len(editorial.split()), verified=False
+    )
+
+    assert _trim_requests(provider) == []
+    assert result.text == editorial
 
 
 _GULLS = "Gulls nested on the pier."
