@@ -371,3 +371,15 @@ def test_an_item_near_capacity_is_re_asked_alone_with_its_own_correction() -> No
     assert ("b",) in asked
     assert set(resolution.values) == {"a", "c", "d"}
     assert resolution.unresolved == {"b": "invalid_response"}
+
+
+def test_verification_cache_key_is_raised_for_anchor_reask():
+    # Whole verification results are cached by this key. Results cached before
+    # the re-ask for spans left without anchors must not be reused.
+    import inspect
+    import re
+
+    import summarizer.verification as verification_module
+
+    versions = re.findall(r'prompt_version="verification/(\d+)"', inspect.getsource(verification_module))
+    assert versions and min(int(v) for v in versions) >= 15
