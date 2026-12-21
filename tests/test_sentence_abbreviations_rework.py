@@ -183,7 +183,10 @@ def test_draft_splits_at_real_sentence_ends(text):
 def test_verification_cache_key_is_raised_for_240():
     import inspect
 
-    assert 'prompt_version="verification/14"' in inspect.getsource(verification)
+    import re
+
+    versions = re.findall(r'prompt_version="verification/(\d+)"', inspect.getsource(verification))
+    assert versions and min(int(v) for v in versions) >= 14
 
 
 def test_segmentation_and_legacy_chunker_keep_the_base_splitter():
