@@ -78,7 +78,7 @@
 <form class="host-form" novalidate onsubmit={onTest}>
 	<div class="field">
 		<label for={id}>{label}</label>
-		<input
+		<input title="The address this app uses to reach the server"
 			{id}
 			type="url"
 			inputmode="url"

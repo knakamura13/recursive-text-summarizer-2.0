@@ -57,4 +57,15 @@ describe('TreeView', () => {
 		expect(screen.getByRole('button', { name: 'Collapse all' })).toBeDisabled();
 		expect(screen.getByRole('button', { name: 'Expand all' })).toBeDisabled();
 	});
+
+	it('says in the tooltip why Expand all is disabled', () => {
+		setup([
+			node({ node_id: 'L1N0001', level: 1, kind: 'merge', child_count: 1 }),
+			node({ node_id: 'L0N0001', parent_id: 'L1N0001' })
+		]);
+		const expand = screen.getByRole('button', { name: 'Expand all' });
+		expect(expand).toBeDisabled();
+		expect(expand).toHaveAttribute('title', 'Every node is already shown');
+		expect(screen.getByRole('button', { name: 'Collapse all' })).toHaveAttribute('title', 'Show only the top of the tree');
+	});
 });

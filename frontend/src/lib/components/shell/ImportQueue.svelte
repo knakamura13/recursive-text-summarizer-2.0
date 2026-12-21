@@ -40,7 +40,7 @@
 			{:else if item.duplicate && item.documentId}
 				<p class="status notice">
 					Already in your library{document ? ` as “${document.title}”` : ''}.
-					<a href={documentHref(item.documentId)}>Open it</a>
+					<a title="Open the Document that is already in your library" href={documentHref(item.documentId)}>Open it</a>
 				</p>
 			{:else if document?.import_state === 'importing'}
 				<ProgressBar
@@ -58,25 +58,25 @@
 			{:else if item.documentId}
 				<p class="status done">
 					{document?.import_state === 'ready' ? 'Imported.' : 'Received.'}
-					<a href={documentHref(item.documentId)}>Open</a>
+					<a title="Open this Document" href={documentHref(item.documentId)}>Open</a>
 				</p>
 			{/if}
 
 			<div class="actions">
 				{#if item.phase === 'failed' && retryable}
-					<button type="button" class="button small" onclick={() => imports.retry(item.id)}>
+					<button title="Try importing this file again" type="button" class="button small" onclick={() => imports.retry(item.id)}>
 						Try again
 					</button>
 				{/if}
 				{#if item.phase === 'waiting' || item.phase === 'uploading'}
-					<button
+					<button title="Stop importing this file"
 						type="button"
 						class="button small"
 						aria-label="Cancel importing {item.name}"
 						onclick={() => imports.remove(item.id)}>Cancel</button
 					>
 				{:else}
-					<button
+					<button title="Remove this file from the list"
 						type="button"
 						class="button small ghost"
 						aria-label="Dismiss {item.name}"

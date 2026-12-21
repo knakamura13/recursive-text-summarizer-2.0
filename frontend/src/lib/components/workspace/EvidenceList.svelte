@@ -19,7 +19,7 @@
 			<li>
 				{#if ref.start !== null && ref.end !== null}
 					{@const range = { start: ref.start, end: ref.end }}
-					<button type="button" class="evidence-item" onclick={() => onshow(range, `Evidence: ${where}`)}>
+					<button title="Show this passage in the source text" type="button" class="evidence-item" onclick={() => onshow(range, `Evidence: ${where}`)}>
 						{#if ref.quote}<q>{ref.quote}</q>{:else}<span>Cited passage</span>{/if}
 						<span class="where">
 							{where}{#if ref.quote && !ref.quote_found} · quote not found word for word; showing its segment{/if}
@@ -64,11 +64,18 @@
 
 	button.evidence-item {
 		cursor: pointer;
+		transition:
+			background-color 120ms ease,
+			border-color 120ms ease;
 	}
 
 	button.evidence-item:hover {
 		border-color: var(--color-amber);
 		background: var(--color-amber-soft);
+	}
+
+	button.evidence-item:active {
+		background: var(--color-amber-border);
 	}
 
 	.evidence-item.static {

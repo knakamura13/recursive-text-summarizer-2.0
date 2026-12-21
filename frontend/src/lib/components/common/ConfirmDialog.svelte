@@ -65,10 +65,10 @@
 		<ErrorBanner {error} />
 	{/if}
 	{#snippet footer()}
-		<button type="button" class="button" disabled={busy} onclick={cancel} data-autofocus>
+		<button title="Close without doing this" type="button" class="button" disabled={busy} onclick={cancel} data-autofocus>
 			{cancelLabel}
 		</button>
-		<button
+		<button title={confirmLabel}
 			type="button"
 			class="button {danger ? 'danger' : 'primary'}"
 			disabled={busy}
