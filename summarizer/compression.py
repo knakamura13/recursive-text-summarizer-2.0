@@ -538,6 +538,7 @@ def compress_to_target(
     rejected_pass_limit: int = 1,
     owned_ids: Collection[str] = (),
     abandon_above: int | None = None,
+    keep_floor: bool = False,
 ) -> CompressionResult:
     """Shorten `text` by repeated light passes until it is within the target band.
 
@@ -562,6 +563,10 @@ def compress_to_target(
     end at or below that many words: when even remaining passes that together
     shortened it twice as much as the last pass did would leave it above.
     The caller discards such a result, so the passes it saves are wasted work.
+
+    With `keep_floor`, a pass that ends under the band's floor is discarded
+    too. A light trim that overshoots the band has dropped content, so the
+    longer text is kept instead.
     """
     if target_words <= 0:
         raise ValueError("target_words must be positive")
@@ -597,8 +602,10 @@ def compress_to_target(
             owned=owned_ids,
         )
         all_generations.extend(gens)
-        if word_count(current) >= word_count(previous) or (
-            strict_numbers and _omits_a_number(previous, current)
+        if (
+            word_count(current) >= word_count(previous)
+            or (strict_numbers and _omits_a_number(previous, current))
+            or (keep_floor and _under_floor(word_count(current), target_words))
         ):
             # Discarded: the next attempt starts from the same text under the
             # next pass index, so it is a new request, not a cache hit.

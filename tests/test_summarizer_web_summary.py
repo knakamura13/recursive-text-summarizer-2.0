@@ -145,7 +145,7 @@ def test_verified_subset_summary_maps_sentences_to_evidence_and_explains_removal
         publication=_subset_publication(document),
         warnings=["verified_sentence_subset"],
     )
-    audit["verification"]["warning_codes"] = ["invalid_anchors_omitted", "rewrite_unusable", "future_diagnostic"]
+    audit["verification"]["warning_codes"] = ["invalid_anchors_omitted", "rewrite_unusable", "repair_unusable", "future_diagnostic"]
     audit["verification"]["limitation_codes"] = ["repair_not_eligible"]
     seed_run(document, summary=PUBLISHED + "\n\nSources: S000001, S000002", audit=audit)
     seed_segments("run-1", (("D000001", 0, len(document.text)),), document.page_map)
@@ -194,6 +194,7 @@ def test_verified_subset_summary_maps_sentences_to_evidence_and_explains_removal
         "short_of_target",
         "invalid_anchors_omitted",
         "rewrite_unusable",
+        "repair_unusable",
         "future_diagnostic",
         "repair_not_eligible",
     ]
@@ -202,6 +203,8 @@ def test_verified_subset_summary_maps_sentences_to_evidence_and_explains_removal
     assert notices["short_of_target"]["severity"] == "warning"
     assert notices["verified_sentence_subset"]["severity"] == "warning"
     assert "left out" in notices["rewrite_unusable"]["message"]
+    assert "contradicted" in notices["repair_unusable"]["message"]
+    assert notices["repair_unusable"]["severity"] == "info"
     for notice in summary["notices"]:
         assert notice["message"].strip() and notice["message"] != notice["code"]
 
