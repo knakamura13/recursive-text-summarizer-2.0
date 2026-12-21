@@ -24,6 +24,7 @@ from summarizer.verification import (
     apply_repairs,
     build_source_lexical_index,
     build_repair_request,
+    parse_repair_proposals,
     parse_rewrite_proposals,
     split_draft_spans,
     verify_and_repair,
@@ -1607,3 +1608,100 @@ def test_verification_cache_key_is_raised_for_rewrite_records():
 
     versions = re.findall(r'prompt_version="verification/(\d+)"', inspect.getsource(verification_module))
     assert versions and min(int(v) for v in versions) >= 17
+
+
+def test_one_unusable_contradiction_repair_record_costs_only_its_own_span() -> None:
+    spans = split_draft_spans("Output rose to 42 units. Staff grew to 9.", pass_index=1)
+    items = [
+        RepairWorkItem(
+            span=span,
+            triggering_claim_ids=(f"V01C00000{index}",),
+            evidence=(SourcePassage("S000001", "Output rose to 41 units. Staff grew to 8."),),
+            preserved_anchors=("Output",) if index == 1 else (),
+        )
+        for index, span in enumerate(spans, start=1)
+    ]
+    first, second = spans
+    good = {"span_id": second.span_id, "original_hash": second.content_hash,
+            "action": "replace", "replacement": "Staff grew to 8."}
+    usable_only = json.dumps({"repairs": [
+        {"span_id": first.span_id, "original_hash": first.content_hash,
+         "action": "replace", "replacement": "Output rose to 41 units."}, good]})
+    assert len(parse_repair_proposals(usable_only, items=items)) == 2
+
+    unusable_records = [
+        {"span_id": first.span_id, "original_hash": first.content_hash,
+         "action": "replace", "replacement": "It rose to 41 units."},
+        {"span_id": first.span_id, "original_hash": "0" * 64,
+         "action": "replace", "replacement": "Output rose to 41 units."},
+        {"span_id": first.span_id, "original_hash": first.content_hash, "action": "replace"},
+        {"span_id": first.span_id, "original_hash": first.content_hash,
+         "action": "rephrase", "replacement": "Output rose to 41 units."},
+        {"span_id": "V01S999999", "original_hash": first.content_hash,
+         "action": "replace", "replacement": "Output rose to 41 units."},
+    ]
+    for record in unusable_records:
+        answer = json.dumps({"repairs": [record, good]})
+        parsed = parse_repair_proposals(answer, items=items)
+        assert [proposal.span_id for proposal in parsed] == [second.span_id], record
+
+
+def test_a_span_named_twice_in_a_repair_answer_gets_no_repair() -> None:
+    spans = split_draft_spans("Output rose to 42 units.", pass_index=1)
+    (span,) = spans
+    items = [RepairWorkItem(
+        span=span, triggering_claim_ids=("V01C000001",),
+        evidence=(SourcePassage("S000001", "Output rose to 41 units."),),
+        preserved_anchors=(),
+    )]
+    record = {"span_id": span.span_id, "original_hash": span.content_hash,
+              "action": "replace", "replacement": "Output rose to 41 units."}
+    assert parse_repair_proposals(json.dumps({"repairs": [record, record]}), items=items) == ()
+    with pytest.raises(VerificationResponseError):
+        parse_repair_proposals(json.dumps([record]), items=items)
+
+
+def test_a_rewrite_still_applies_when_the_contradiction_repair_in_its_pass_is_unusable() -> None:
+    def answer(operation, payload):
+        if operation.startswith("verification-repair:"):
+            return {"repairs": [
+                {"span_id": item["span_id"], "original_hash": "0" * 64,
+                 "action": "replace", "replacement": "The value is 41. "}
+                for item in payload["repairs"]
+            ]}
+        return _contradiction_and_unsupported_answer(operation, payload)
+
+    provider = _OperationProvider(answer)
+    runtime = VerificationRuntime(provider, ConservativeUtf8TokenCounter(), "model", 30, 10_000)
+
+    result = verify_and_repair(
+        "The value is 42. The box is blue.",
+        source_id="a" * 64,
+        source_index=build_source_lexical_index(
+            provenance_ids=("S000001",),
+            source={"S000001": "The value is 41. The box is red."},
+        ),
+        runtime=runtime,
+        config=VerificationConfig(enabled=True),
+    )
+
+    # The rewrite is verified again. The contradicted sentence keeps its text
+    # and fails again, for publication to drop.
+    decompose = next(r for r in provider.requests if r.operation_id == "verification-decompose:V02")
+    assert "The box is red." in decompose.input_text
+    assert "The value is 42." in decompose.input_text
+    assert result.failure_codes == ("repair_reverification_failed",)
+    assert "repair_unusable" in result.diagnostic_codes
+    assert "repair_failed" not in result.diagnostic_codes
+
+
+def test_verification_cache_key_is_raised_for_repair_records():
+    # Whole verification results are cached by this key. Results cached before
+    # per-record repair parsing must not be reused.
+    import inspect
+    import re
+
+    import summarizer.verification as verification_module
+
+    versions = re.findall(r'prompt_version="verification/(\d+)"', inspect.getsource(verification_module))
+    assert versions and min(int(v) for v in versions) >= 18

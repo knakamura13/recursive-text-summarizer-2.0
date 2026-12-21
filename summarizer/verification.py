@@ -1969,17 +1969,37 @@ def _keep_span_spacing(proposal: RepairProposal, span: DraftSpan) -> RepairPropo
 def parse_repair_proposals(
     text: str, *, items: Sequence[RepairWorkItem]
 ) -> tuple[RepairProposal, ...]:
-    response = _validated_response(text, _RepairResponse, subject="claim-repair")
-    assert isinstance(response, _RepairResponse)
+    """The usable repairs of contradicted spans in one answer, each record checked on its own.
+
+    An unusable record costs only its own span. That span keeps its text and
+    its contradicted verdict, so publication drops it. A record is unusable
+    when it names a span that was not asked about or is named twice, carries
+    another hash, is not the record schema, is not a valid proposal, or
+    leaves out a supported anchor. A span with no record is left as it was.
+    Only an answer that is not one object holding a list of repairs raises
+    `VerificationResponseError`.
+    """
+    response = _validated_response(text, _RewriteResponse, subject="claim-repair")
+    assert isinstance(response, _RewriteResponse)
     expected = {item.span.span_id: item for item in items}
-    returned = [repair.span_id for repair in response.repairs]
-    if len(returned) != len(set(returned)) or set(returned) != set(expected):
-        raise VerificationResponseError("claim-repair: repair results do not match")
+    returned: Counter[str] = Counter()
+    repairs: list[_Repair] = []
+    for raw in response.repairs:
+        if isinstance(raw, dict) and isinstance(raw.get("span_id"), str):
+            returned[raw["span_id"]] += 1
+        try:
+            repairs.append(_Repair.model_validate(raw))
+        except ValidationError:
+            continue
     proposals: list[RepairProposal] = []
-    for repair in response.repairs:
-        item = expected[repair.span_id]
-        if repair.original_hash != item.span.content_hash:
-            raise VerificationResponseError("claim-repair: stale repair hash")
+    for repair in repairs:
+        item = expected.get(repair.span_id)
+        if (
+            item is None
+            or returned[repair.span_id] > 1
+            or repair.original_hash != item.span.content_hash
+        ):
+            continue
         try:
             proposal = RepairProposal(
                 span_id=repair.span_id,
@@ -1987,10 +2007,10 @@ def parse_repair_proposals(
                 action=repair.action,
                 replacement=repair.replacement,
             )
-        except ValueError as error:
-            raise VerificationResponseError(f"claim-repair: invalid proposal ({_sanitize(error)})") from error
+        except ValueError:
+            continue
         if any(anchor not in proposal.replacement for anchor in item.preserved_anchors):
-            raise VerificationResponseError("claim-repair: supported anchor removed")
+            continue
         proposals.append(proposal)
     return tuple(proposals)
 
@@ -4208,6 +4228,7 @@ def _verify_and_repair(
 
     spans_by_id = {span.span_id: span for span in first.spans}
     rewrites_unusable = False
+    repairs_unusable = False
     progress.phase(f"Repair pass {(_pass_index + 1) // 2}")
     try:
         for batch, build_request, version in work:
@@ -4234,7 +4255,13 @@ def _verify_and_repair(
                     for proposal in parsed
                 )
             else:
-                parsed = parse_repair_proposals(generation.text, items=batch)
+                # An unusable repair costs only its own contradicted span,
+                # which keeps its verdict and is dropped at publication.
+                try:
+                    parsed = parse_repair_proposals(generation.text, items=batch)
+                except VerificationResponseError:
+                    parsed = ()
+                repairs_unusable = repairs_unusable or len(parsed) < len(batch)
             proposals.extend(parsed)
         if not proposals:
             # No span changed, so a second pass would only repeat the first.
@@ -4242,6 +4269,10 @@ def _verify_and_repair(
         if rewrites_unusable:
             first = replace(
                 first, diagnostic_codes=(*first.diagnostic_codes, "rewrite_unusable")
+            )
+        if repairs_unusable:
+            first = replace(
+                first, diagnostic_codes=(*first.diagnostic_codes, "repair_unusable")
             )
         repaired, events = apply_repairs(
             draft, spans=first.spans, repairs=proposals,
