@@ -74,7 +74,7 @@
 		ondrop={onDrop}
 	>
 		<p class="drop-hint">Drop files here, or</p>
-		<label class="button primary picker">
+		<label title="Choose files on this computer to import" class="button primary picker">
 			<input
 				class="visually-hidden"
 				type="file"
@@ -91,7 +91,7 @@
 	{#if onpaste}
 		<p class="paste">
 			Have the text already?
-			<button
+			<button title="Close this dialog and paste text instead"
 				type="button"
 				class="button small"
 				onclick={() => {
@@ -108,11 +108,11 @@
 
 	{#snippet footer()}
 		{#if finished}
-			<button type="button" class="button" onclick={() => imports.clearFinished()}>
+			<button title="Remove the finished files from this list" type="button" class="button" onclick={() => imports.clearFinished()}>
 				Clear finished
 			</button>
 		{/if}
-		<button type="button" class="button primary" onclick={() => (open = false)}>Close</button>
+		<button title="Close this dialog" type="button" class="button primary" onclick={() => (open = false)}>Close</button>
 	{/snippet}
 </Dialog>
 

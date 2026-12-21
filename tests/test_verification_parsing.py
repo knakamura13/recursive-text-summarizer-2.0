@@ -597,4 +597,4 @@ def test_verification_cache_key_is_raised_for_quote_forms():
     import summarizer.verification as verification_module
 
     versions = re.findall(r'prompt_version="verification/(\d+)"', inspect.getsource(verification_module))
-    assert versions and min(int(v) for v in versions) >= 16
+    assert versions and min(int(v) for v in versions) >= 19

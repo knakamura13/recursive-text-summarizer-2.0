@@ -513,6 +513,11 @@ def preservation_notice(preservation: AuditPreservation | None) -> str | None:
         line += ": " + ", ".join(
             f"{item.verdict} {item.sentences:,}" for item in preservation.removed_by_verdict
         )
+    if preservation.rewritten_sentences:
+        line += (
+            f"; published {_plural(preservation.rewritten_sentences, 'sentence')} "
+            "in rewritten wording"
+        )
     if preservation.unresolved_sentences:
         line += (
             f"; {_plural(preservation.unresolved_sentences, 'sentence')} "

@@ -57,12 +57,12 @@
 			You can leave this page; the Import keeps running. The Document opens here when its text is ready.
 		</p>
 		<div class="actions">
-			<button type="button" class="button" onclick={() => (confirming = true)}>Cancel import</button>
+			<button title="Stop this Import" type="button" class="button" onclick={() => (confirming = true)}>Cancel import</button>
 		</div>
 	{:else}
 		<p class="error" role="alert">{doc.import_error ?? 'The file could not be imported.'}</p>
 		<div class="actions">
-			<button type="button" class="button danger" onclick={() => (confirming = true)}>Delete Document</button>
+			<button title="Delete this Document from the library" type="button" class="button danger" onclick={() => (confirming = true)}>Delete Document</button>
 		</div>
 	{/if}
 </section>

@@ -368,7 +368,7 @@
 		<div class="center">
 			{#if docError}
 				<ErrorBanner error={docError} title="Could not open this Document" onretry={() => void loadDocument()} />
-				<a class="button" href="/">Back to the library</a>
+				<a title="Go back to the Library" class="button" href="/">Back to the library</a>
 			{:else}
 				<Spinner label="Loading the Document" />
 			{/if}
@@ -436,12 +436,12 @@
 									/>
 								{:else if stream?.error}
 									<ErrorBanner error={stream.error} title="Could not load this Run" onretry={() => stream?.reload()} />
-									<button type="button" class="button" onclick={() => setQuery({ run: null, node: null })}>
+									<button title="Show the latest Run of this Document instead" type="button" class="button" onclick={() => setQuery({ run: null, node: null })}>
 										Show the latest Run
 									</button>
 				{:else if stream?.run}
 					{#if stream.run.state === 'completed'}
-						<button type="button" class="button primary read-summary" onclick={() => setQuery({ tab: 'summary' })}>
+						<button title="Open the Summary tab" type="button" class="button primary read-summary" onclick={() => setQuery({ tab: 'summary' })}>
 							Read the summary
 						</button>
 					{/if}

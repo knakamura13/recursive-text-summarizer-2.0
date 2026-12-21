@@ -67,7 +67,12 @@ JSON paths read by the web application (offsets are code points, i.e. Python
     `removed_sentences`/`removed_words` total `removed_sentences[]`, and
     `removed_by_verdict[]` splits that total into one `{verdict, sentences,
     words}` entry per verdict that occurs, in the order the verdicts are
-    listed above. Words are counted with the pipeline's own `word_count`
+    listed above. A sentence that failed a check but published in the
+    wording a repair rewrite gave it, verified by a later pass, is not
+    removed: `rewritten_sentences` counts it (absent when zero), and the
+    publication's `rewritten_sentences[]` lists its `original_text`,
+    `original_verdict` and published `replacement_text` (absent when empty).
+    A rewrite that was itself dropped leaves its sentence removed. Words are counted with the pipeline's own `word_count`
     (whitespace-separated tokens, as for the length band and a section's
     `words`). Draft words need not equal published plus removed words:
     repairs rewrite sentences, so a rewritten sentence counts in the draft
@@ -839,6 +844,9 @@ class AuditPreservation(_AuditRecord):
     removed_sentences: int = Field(ge=0)
     removed_words: int = Field(ge=0)
     removed_by_verdict: tuple[AuditRemovedVerdictTotal, ...] = ()
+    # Failed sentences published in their repaired wording; never counted as
+    # removed. Absent when there were none.
+    rewritten_sentences: int | None = Field(default=None, ge=1)
     unresolved_sentences: int | None = Field(default=None, ge=0)
     unresolved_words: int | None = Field(default=None, ge=0)
 
@@ -859,7 +867,7 @@ class AuditPreservation(_AuditRecord):
     @model_serializer(mode="wrap")
     def _omit_absent_unresolved(self, handler: SerializerFunctionWrapHandler) -> dict[str, Any]:
         data = handler(self)
-        for key in ("unresolved_sentences", "unresolved_words"):
+        for key in ("rewritten_sentences", "unresolved_sentences", "unresolved_words"):
             if data.get(key) is None:
                 data.pop(key, None)
         return data
@@ -914,6 +922,23 @@ class AuditUnresolvedSentence(_AuditRecord):
         if not _CLOSED_CODE.fullmatch(value):
             raise ValueError("an unresolved sentence code must be a closed identifier")
         return value
+
+
+class AuditRewrittenSentence(_AuditRecord):
+    """A draft sentence that failed a check and was published in its repaired wording.
+
+    `replacement_text` is the wording a later verification pass supported and
+    the summary published. A rewrite that was itself dropped is not listed
+    here: the sentence is in `removed_sentences[]`.
+    """
+
+    original_text: str
+    original_verdict: RemovedVerdict
+    replacement_text: str
+
+    _valid_text = field_validator("original_text", "replacement_text", mode="before")(
+        _audit_prose
+    )
 
 
 class AuditSubstitution(_AuditRecord):
@@ -1019,6 +1044,8 @@ class AuditPublication(_AuditRecord):
     sentences: tuple[AuditPublishedSentence, ...]
     removed_sentences: tuple[AuditRemovedSentence, ...]
     substitutions: tuple[AuditSubstitution, ...] = ()
+    # Absent when empty, so audits without a published rewrite are unchanged.
+    rewritten_sentences: tuple[AuditRewrittenSentence, ...] = ()
     headings: tuple[AuditHeading, ...] = ()
     section_words: tuple[AuditSectionWords, ...] = ()
     # Absent when verification was off and in older audits.
@@ -1062,6 +1089,11 @@ class AuditPublication(_AuditRecord):
             _preservation_matches_removed(self.preservation, self.removed_sentences)
             if self.preservation.published_sentences != len(self.sentences):
                 raise ValueError("preservation must count the published sentences")
+            if (self.preservation.rewritten_sentences or 0) != len(self.rewritten_sentences):
+                raise ValueError("preservation must count the rewritten sentences")
+        for rewritten in self.rewritten_sentences:
+            if " ".join(rewritten.replacement_text.split()) not in published:
+                raise ValueError("a rewritten sentence's replacement must be published")
         return self
 
     @model_serializer(mode="wrap")
@@ -1069,7 +1101,7 @@ class AuditPublication(_AuditRecord):
         self, handler: SerializerFunctionWrapHandler
     ) -> dict[str, Any]:
         data = handler(self)
-        for key in ("substitutions", "headings", "section_words"):
+        for key in ("substitutions", "rewritten_sentences", "headings", "section_words"):
             if not data.get(key):
                 data.pop(key, None)
         if data.get("preservation") is None:

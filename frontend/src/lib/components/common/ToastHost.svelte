@@ -6,7 +6,7 @@
 	{#each toasts.items as toast (toast.id)}
 		<div class="toast {toast.kind}" role={toast.kind === 'error' ? 'alert' : undefined}>
 			<p>{toast.message}</p>
-			<button
+			<button title="Dismiss this notification"
 				type="button"
 				class="button ghost icon"
 				aria-label="Dismiss notification"
