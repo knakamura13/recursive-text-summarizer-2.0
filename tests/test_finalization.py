@@ -2323,3 +2323,23 @@ def test_a_rewrite_dropped_as_a_back_reference_leaves_the_original_removed(tmp_p
     removed, rewritten = _audit_sentences(audit_path)
     assert _CRANE_RED in removed
     assert rewritten == []
+
+
+def test_a_sentence_repaired_twice_is_rewritten_to_its_published_endpoint(tmp_path) -> None:
+    middle = "A red crane lifted the nets."
+    rewrites = {_CRANE_RED: middle, middle: _CRANE}
+    run, _, audit_path = _finalize_draft(
+        tmp_path,
+        source=f"{_KEPT} {_CRANE}",
+        draft=f"{_KEPT} {_CRANE_RED}",
+        decide=_supported_when_quoted,
+        rewrite=lambda text: rewrites[text.strip()],
+        max_repair_passes=2,
+    )
+
+    result = run()
+
+    assert result.text == f"{_KEPT} {_CRANE}"
+    removed, rewritten = _audit_sentences(audit_path)
+    assert rewritten == [(_CRANE_RED, _CRANE)]
+    assert removed == []

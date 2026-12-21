@@ -1269,21 +1269,42 @@ class _SentenceLedger:
         for text in texts:
             self._rewrites.pop(text.strip(), None)
 
+    def _endpoint(self, text: str) -> str:
+        # With several repair passes a sentence can be rewritten more than
+        # once. Follow the chain to the last rewrite.
+        seen = {text}
+        while (following := self._rewrites.get(text)) is not None and following not in seen:
+            seen.add(following)
+            text = following
+        return text
+
     def _rewrite_published(self, text: str, published: Collection[str]) -> bool:
-        return self._rewrites.get(text) in published
+        endpoint = self._endpoint(text)
+        return endpoint != text and endpoint in published
 
     def rewritten(self, published: Collection[str]) -> tuple[AuditRewrittenSentence, ...]:
-        """Failed sentences whose repair rewrite was verified and published, in order."""
+        """Failed sentences whose repair rewrite was verified and published, in order.
+
+        A sentence repaired more than once is reported once, from its first
+        text to the rewrite that published. The rewrites in between are not
+        originals and are not reported.
+        """
+        intermediate = set(self._rewrites.values())
         rewritten: list[AuditRewrittenSentence] = []
         for text in self._seen:
             failure = self._failed.get(text)
-            if text in published or failure is None or not self._rewrite_published(text, published):
+            if (
+                text in published
+                or text in intermediate
+                or failure is None
+                or not self._rewrite_published(text, published)
+            ):
                 continue
             rewritten.append(
                 AuditRewrittenSentence(
                     original_text=text,
                     original_verdict=failure[0],
-                    replacement_text=self._rewrites[text],
+                    replacement_text=self._endpoint(text),
                 )
             )
         return tuple(rewritten)
