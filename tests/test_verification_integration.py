@@ -1415,6 +1415,8 @@ def test_a_restored_source_sentence_does_not_hide_an_unfinished_ending(tmp_path)
         "verification/21",
         # Quotes that wrote a hat or epsilon in another form than the source (#241).
         "verification/22",
+        # The draft splitter that broke sentences after titles and et al. (#240).
+        "verification/23",
     ],
 )
 def test_verification_results_cached_by_older_code_are_not_reused(

@@ -861,7 +861,7 @@ def _legacy_sentences(
     support = _last_pass_support(verification, text)
     paragraph_starts = [0, *(match.end() for match in _PARAGRAPH_BREAK.finditer(text))]
     sentences = []
-    for span in split_draft_spans(text, pass_index=1):
+    for span in split_draft_spans(text, pass_index=1, legacy=True):
         sentence = span.text.strip()
         if not sentence:
             continue
