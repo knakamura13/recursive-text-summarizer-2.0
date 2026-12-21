@@ -57,6 +57,16 @@ def test_source_third_places_a_key_point_by_its_first_located_quote() -> None:
     assert score.source_third(source, ["not in the source"]) is None
 
 
+def test_source_third_gives_no_position_for_a_blank_quote_or_an_empty_source() -> None:
+    score = _score_module()
+    source = "alpha " * 30 + "the closing claim."
+
+    assert score.source_third(source, [""]) is None
+    assert score.source_third(source, ["  \n "]) is None
+    assert score.source_third("", [""]) is None
+    assert score.source_third(source, ["", "the closing claim."]) == "end"
+
+
 def test_coverage_by_third_weights_tiers_and_counts_unplaced_points() -> None:
     score = _score_module()
     scored = [

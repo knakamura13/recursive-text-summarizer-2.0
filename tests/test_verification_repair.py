@@ -1521,6 +1521,47 @@ def test_a_rewrite_record_that_removes_its_span_is_not_used() -> None:
     assert parse_rewrite_proposals(answer, items=[item]) == ()
 
 
+@pytest.mark.parametrize(
+    "broken",
+    [{"replacement": None}, {"action": "keep"}],
+    ids=["null_replacement", "unknown_action"],
+)
+def test_a_rewrite_record_that_breaks_the_schema_costs_only_its_own_span(broken) -> None:
+    bad, good, both = split_draft_spans("Costs fell. Staff grew to 9. Sales doubled.", pass_index=1)
+    items = [
+        RepairWorkItem(
+            span=span,
+            triggering_claim_ids=(f"V01C00000{index}",),
+            evidence=(SourcePassage("S000001", "Output rose to 42 units."),),
+            preserved_anchors=(),
+        )
+        for index, span in enumerate((bad, good, both), start=1)
+    ]
+
+    def record(span, replacement):
+        return {
+            "span_id": span.span_id,
+            "original_hash": span.content_hash,
+            "action": "replace",
+            "replacement": replacement,
+        }
+
+    answer = json.dumps({"repairs": [
+        {**record(bad, "Costs dropped."), **broken},
+        record(good, "Staff grew."),
+        # A span named by a broken record and a sound one is still named twice.
+        {**record(both, "Sales rose."), **broken},
+        record(both, "Sales rose."),
+    ]})
+
+    assert parse_rewrite_proposals(answer, items=items) == (
+        RepairProposal(good.span_id, good.content_hash, RepairAction.REPLACE, "Staff grew."),
+    )
+    # An answer without a list of repairs is still not the schema.
+    with pytest.raises(VerificationResponseError):
+        parse_rewrite_proposals(json.dumps({"repairs": None}), items=items)
+
+
 def test_a_contradiction_repair_still_applies_when_the_rewrite_in_its_pass_is_unusable() -> None:
     def answer(operation, payload):
         if operation.startswith("verification-rewrite:"):
@@ -1554,3 +1595,15 @@ def test_a_contradiction_repair_still_applies_when_the_rewrite_in_its_pass_is_un
     assert result.failure_codes == ("repair_reverification_failed",)
     assert "rewrite_unusable" in result.diagnostic_codes
     assert "repair_failed" not in result.diagnostic_codes
+
+
+def test_verification_cache_key_is_raised_for_rewrite_records():
+    # Whole verification results are cached by this key. Results cached before
+    # per-record rewrite parsing must not be reused.
+    import inspect
+    import re
+
+    import summarizer.verification as verification_module
+
+    versions = re.findall(r'prompt_version="verification/(\d+)"', inspect.getsource(verification_module))
+    assert versions and min(int(v) for v in versions) >= 17

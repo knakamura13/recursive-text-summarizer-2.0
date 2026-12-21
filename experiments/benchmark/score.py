@@ -336,11 +336,13 @@ def source_third(source: str, quotes: list[str]) -> str | None:
     """The third of the source in which a key point's first located quote starts.
 
     Whitespace is collapsed on both sides, so a quote that spans a line break
-    still matches. A key point with no quote in the source has no position.
+    still matches. A key point with no quote in the source has no position,
+    and a blank quote locates nothing.
     """
     flat = " ".join(source.split())
     for quote in quotes:
-        at = flat.find(" ".join(quote.split()))
+        wanted = " ".join(quote.split())
+        at = flat.find(wanted) if wanted else -1
         if at >= 0:
             return THIRDS[min(2, at * 3 // len(flat))]
     return None

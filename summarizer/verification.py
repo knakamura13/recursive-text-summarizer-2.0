@@ -1546,6 +1546,14 @@ class _RepairResponse(BaseModel):
     repairs: list[_Repair]
 
 
+class _RewriteResponse(BaseModel):
+    """A rewrite answer's envelope; each record is validated on its own."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    repairs: list[object]
+
+
 DECOMPOSITION_PROMPT_VERSION = "verification-decomposition/3"
 CLASSIFICATION_PROMPT_VERSION = "verification-classification/7"
 REASSESSMENT_PROMPT_VERSION = "verification-reassessment/1"
@@ -1992,15 +2000,26 @@ def parse_rewrite_proposals(
     twice, carries another hash, removes the span, has no text, or leaves out
     a supported anchor. A span with no record is left as it was. A span the
     answer removes also stays in the draft: publication drops it, and can then
-    see when the next sentence refers back to it. Only an answer that is not
-    the schema raises `VerificationResponseError`.
+    see when the next sentence refers back to it. A record that is not the
+    record schema (a missing or null field, an unknown action, an extra key)
+    is unusable too, and still counts as naming its span. Only an answer that
+    is not one object holding a list of repairs raises
+    `VerificationResponseError`.
     """
-    response = _validated_response(text, _RepairResponse, subject="claim-rewrite")
-    assert isinstance(response, _RepairResponse)
+    response = _validated_response(text, _RewriteResponse, subject="claim-rewrite")
+    assert isinstance(response, _RewriteResponse)
     expected = {item.span.span_id: item for item in items}
-    returned = Counter(repair.span_id for repair in response.repairs)
+    returned: Counter[str] = Counter()
+    repairs: list[_Repair] = []
+    for raw in response.repairs:
+        if isinstance(raw, dict) and isinstance(raw.get("span_id"), str):
+            returned[raw["span_id"]] += 1
+        try:
+            repairs.append(_Repair.model_validate(raw))
+        except ValidationError:
+            continue
     proposals: list[RepairProposal] = []
-    for repair in response.repairs:
+    for repair in repairs:
         item = expected.get(repair.span_id)
         if (
             item is None
@@ -3761,7 +3780,7 @@ def verify_and_repair(
     return coordinator.resolve(
         stage="verification",
         work_id=work_id,
-        prompt_version="verification/15",
+        prompt_version="verification/17",
         schema_version="verification/1",
         input_value={
             "source_id": source_id,
