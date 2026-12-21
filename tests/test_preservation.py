@@ -390,6 +390,22 @@ def test_the_cli_line_names_words_sentences_and_verdicts() -> None:
     assert cli.preservation_notice(None) is None
 
 
+def test_the_cli_line_does_not_call_a_published_rewrite_removed() -> None:
+    assert cli.preservation_notice(
+        _preservation(
+            published_words=1000,
+            draft_words=1002,
+            removed_sentences=0,
+            removed_words=0,
+            removed_by_verdict=[],
+            rewritten_sentences=1,
+        )
+    ) == (
+        "Verification kept 1,000 of 1,002 draft words; removed 0 sentences (0 words); "
+        "published 1 sentence in rewritten wording."
+    )
+
+
 def test_main_prints_one_notice_line_only_when_verification_ran(
     tmp_path, monkeypatch, capsys
 ) -> None:

@@ -25,8 +25,9 @@ format. `report` writes `report.json` and `report.md` with per-document scores
 from every judge, agreement between judges (exact agreement and Cohen's kappa),
 and each judge's accuracy and leniency against the hand labels. Each document
 row also gives `length_ratio` (published words over target words) and, when the
-run's audit recorded them, `draft_words`, `removed_words` and `removed_share`
-(the share of the editorial draft's words that verification removed), so a
+run's audit recorded them, `draft_words`, `removed_words`, `removed_share`
+(the share of the editorial draft's words that verification removed) and
+`rewritten_sentences` (sentences published in rewritten wording), so a
 short summary cannot look well grounded without showing what it lost. The report
 also gives coverage by third of the source: each key point is placed by where its
 first source quote starts, so a summary that loses the middle or the end of a
@@ -313,8 +314,11 @@ def length_and_removal(run: dict, audit: dict | None) -> dict[str, object]:
     """Published length against the target, and what verification removed.
 
     `removed_share` is removed words over the words of the editorial draft as it
-    entered verification. An audit without a preservation record (verification
-    off, or a run from before the record existed) adds only `length_ratio`.
+    entered verification. A sentence published in rewritten wording is not
+    removed: it counts in `rewritten_sentences` instead. Audits written before
+    rewrites were recorded count such a sentence as removed. An audit without a
+    preservation record (verification off, or a run from before the record
+    existed) adds only `length_ratio`.
     """
     row: dict[str, object] = {}
     target, published = run.get("target_words"), run.get("published_words")
@@ -326,6 +330,7 @@ def length_and_removal(run: dict, audit: dict | None) -> dict[str, object]:
         row["draft_words"] = draft
         row["removed_words"] = removed
         row["removed_share"] = round(removed / draft, 3) if draft else None
+        row["rewritten_sentences"] = preservation.get("rewritten_sentences", 0)
     return row
 
 
@@ -336,11 +341,13 @@ def source_third(source: str, quotes: list[str]) -> str | None:
     """The third of the source in which a key point's first located quote starts.
 
     Whitespace is collapsed on both sides, so a quote that spans a line break
-    still matches. A key point with no quote in the source has no position.
+    still matches. A key point with no quote in the source has no position,
+    and a blank quote locates nothing.
     """
     flat = " ".join(source.split())
     for quote in quotes:
-        at = flat.find(" ".join(quote.split()))
+        wanted = " ".join(quote.split())
+        at = flat.find(wanted) if wanted else -1
         if at >= 0:
             return THIRDS[min(2, at * 3 // len(flat))]
     return None

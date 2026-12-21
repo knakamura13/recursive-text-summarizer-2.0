@@ -140,7 +140,7 @@
 					{#each detail.covered_segments as segment (segment.segment_id)}
 						{@const pages = formatPages(segment.page_start, segment.page_end)}
 						<li>
-							<button type="button" class="segment" onclick={() => showSegment(segment)}>
+							<button title="Show this segment in the source text" type="button" class="segment" onclick={() => showSegment(segment)}>
 								Segment {segment.order + 1}{pages ? ` · ${pages}` : ''}
 							</button>
 						</li>
@@ -152,7 +152,7 @@
 		{#if detail.parent_id || detail.child_ids.length > 0}
 			<section class="relations">
 				{#if detail.parent_id}
-					<button type="button" class="button small ghost" onclick={() => onselectnode(detail.parent_id!)}>
+					<button title="Show the parent of this node" type="button" class="button small ghost" onclick={() => onselectnode(detail.parent_id!)}>
 						Open parent
 					</button>
 				{/if}
@@ -327,6 +327,17 @@
 		font: inherit;
 		font-size: 0.85rem;
 		cursor: pointer;
+		transition:
+			background-color 120ms ease,
+			border-color 120ms ease;
+	}
+
+	.segment:hover {
+		border-color: var(--color-success);
+	}
+
+	.segment:active {
+		background: var(--color-success-border);
 	}
 
 	.relations {

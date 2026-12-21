@@ -48,10 +48,12 @@ class Responder:
     def generate(self, request: GenerationRequest) -> GenerationResult:
         if request.operation_id.startswith("verification-decompose"):
             payload = request.input_text.splitlines()[1]
-            ids = [span["span_id"] for span in json.loads(payload)]
+            texts = {span["span_id"]: span["text"] for span in json.loads(payload)}
+            ids = list(texts)
             answered = self.decompose(self._calls("decompose"), ids)
             self.asked.append(("decompose", ids, request.instructions))
-            text = json.dumps({"spans": [{"span_id": span_id, "anchors": []} for span_id in answered]})
+            # A whole-span anchor gives the same single claim as no anchor.
+            text = json.dumps({"spans": [{"span_id": span_id, "anchors": [texts[span_id]]} for span_id in answered]})
         else:
             ids = list(dict.fromkeys(_CLAIM.findall(request.input_text)))
             answered = self.classify(self._calls("classify"), ids)
@@ -137,6 +139,117 @@ def test_one_invalid_anchor_re_asks_only_its_span() -> None:
     assert "exact substring of its own span text" in decompositions[1][1]
     assert result.unresolved == ()
     assert "invalid_anchors_omitted" not in result.diagnostic_codes
+
+
+class EmptyAnchors(Responder):
+    """Answer spans of the listed decomposition calls with no anchors.
+
+    `spans` names the span ids left without anchors; by default every span.
+    """
+
+    def __init__(
+        self, empty_calls: Callable[[int], bool], spans: frozenset[str] | None = None
+    ) -> None:
+        super().__init__()
+        self.empty_calls = empty_calls
+        self.spans = spans
+
+    def generate(self, request: GenerationRequest) -> GenerationResult:
+        generation = super().generate(request)
+        kind, _ids, _ = self.asked[-1]
+        if kind != "decompose" or not self.empty_calls(self._calls("decompose")):
+            return generation
+        body = json.loads(generation.text)
+        for span in body["spans"]:
+            if self.spans is None or span["span_id"] in self.spans:
+                span["anchors"] = []
+        return GenerationResult(json.dumps(body), generation.provider, generation.model)
+
+
+def test_spans_left_without_anchors_beside_anchored_spans_are_asked_again() -> None:
+    provider = EmptyAnchors(
+        empty_calls=lambda call: call == 1,
+        spans=frozenset({"V01S000002", "V01S000003", "V01S000005"}),
+    )
+
+    result = verify(provider)
+
+    decompositions = [(ids, instructions) for kind, ids, instructions in provider.asked if kind == "decompose"]
+    assert [ids for ids, _ in decompositions] == [
+        [f"V01S00000{index}" for index in range(1, 7)],
+        ["V01S000002", "V01S000003", "V01S000005"],
+    ]
+    assert "at least one anchor" in decompositions[1][1]
+    assert result.unresolved == ()
+    assert [assessment.verdict for assessment in result.assessments] == [ClaimVerdict.SUPPORTED] * 6
+
+
+def test_a_span_that_stays_without_anchors_keeps_its_whole_span_claim() -> None:
+    provider = EmptyAnchors(empty_calls=lambda _call: True, spans=frozenset({"V01S000003"}))
+
+    result = verify(provider)
+
+    decompositions = [ids for kind, ids, _ in provider.asked if kind == "decompose"]
+    assert decompositions == [
+        [f"V01S00000{index}" for index in range(1, 7)],
+        ["V01S000003"],
+    ]
+    # The span is asked alone in the second round, where an empty answer is
+    # accepted and its whole-span claim stands.
+    assert result.unresolved == ()
+    assert [claim.span_id for claim in result.claims] == [
+        f"V01S00000{index}" for index in range(1, 7)
+    ]
+
+
+def test_an_answer_with_no_anchor_for_any_span_is_asked_again() -> None:
+    provider = EmptyAnchors(empty_calls=lambda call: call == 1)
+
+    result = verify(provider)
+
+    decompositions = [(ids, instructions) for kind, ids, instructions in provider.asked if kind == "decompose"]
+    assert [ids for ids, _ in decompositions] == [
+        [f"V01S00000{index}" for index in range(1, 7)],
+        ["V01S000001", "V01S000002", "V01S000003"],
+        ["V01S000004", "V01S000005", "V01S000006"],
+    ]
+    assert "at least one anchor" in decompositions[1][1]
+    assert result.unresolved == ()
+    assert "invalid_anchors_omitted" not in result.diagnostic_codes
+    assert [assessment.verdict for assessment in result.assessments] == [ClaimVerdict.SUPPORTED] * 6
+
+
+def test_spans_that_stay_without_anchors_keep_their_whole_span_claims() -> None:
+    provider = EmptyAnchors(empty_calls=lambda _call: True)
+
+    result = verify(provider)
+
+    decompositions = [ids for kind, ids, _ in provider.asked if kind == "decompose"]
+    # Asked whole, then in halves, then one span at a time, where an empty
+    # answer is accepted.
+    assert [len(ids) for ids in decompositions] == [6, 3, 3, 1, 1, 1, 1, 1, 1]
+    assert result.unresolved == ()
+    assert [claim.span_id for claim in result.claims] == [
+        f"V01S00000{index}" for index in range(1, 7)
+    ]
+    assert all(claim.is_fallback for claim in result.claims)
+
+
+def test_a_single_span_answer_without_anchors_is_accepted() -> None:
+    provider = EmptyAnchors(empty_calls=lambda _call: True)
+
+    result = verify_draft_once(
+        FACTS[0],
+        source_id="a" * 64,
+        source_index=SOURCE,
+        runtime=runtime(provider),
+        config=VerificationConfig(enabled=True),
+        pass_index=1,
+        terminalize_errors=True,
+    )
+
+    assert [ids for kind, ids, _ in provider.asked if kind == "decompose"] == [["V01S000001"]]
+    assert [assessment.verdict for assessment in result.assessments] == [ClaimVerdict.SUPPORTED]
 
 
 def test_never_answered_spans_are_unresolved_within_three_asks_each() -> None:
@@ -258,3 +371,15 @@ def test_an_item_near_capacity_is_re_asked_alone_with_its_own_correction() -> No
     assert ("b",) in asked
     assert set(resolution.values) == {"a", "c", "d"}
     assert resolution.unresolved == {"b": "invalid_response"}
+
+
+def test_verification_cache_key_is_raised_for_anchor_reask():
+    # Whole verification results are cached by this key. Results cached before
+    # the re-ask for spans left without anchors must not be reused.
+    import inspect
+    import re
+
+    import summarizer.verification as verification_module
+
+    versions = re.findall(r'prompt_version="verification/(\d+)"', inspect.getsource(verification_module))
+    assert versions and min(int(v) for v in versions) >= 15

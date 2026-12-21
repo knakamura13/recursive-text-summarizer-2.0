@@ -38,7 +38,7 @@
 		{/if}
 		<p>{message}</p>
 		{#if activeRun}
-			<a href={activeRun.href}>
+			<a title="Open the Run that is active now" href={activeRun.href}>
 				Open the active Run{activeRun.title ? ` on “${activeRun.title}”` : ''}
 			</a>
 		{/if}
@@ -46,10 +46,10 @@
 	{#if onretry || ondismiss}
 		<div class="actions">
 			{#if onretry}
-				<button type="button" class="button small" onclick={onretry}>Try again</button>
+				<button title="Try the failed request again" type="button" class="button small" onclick={onretry}>Try again</button>
 			{/if}
 			{#if ondismiss}
-				<button type="button" class="button ghost icon" aria-label="Dismiss" onclick={ondismiss}
+				<button title="Hide this message" type="button" class="button ghost icon" aria-label="Dismiss" onclick={ondismiss}
 					>×</button
 				>
 			{/if}

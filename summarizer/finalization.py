@@ -46,11 +46,12 @@ section's requested and published words.
 from __future__ import annotations
 
 import bisect
+import difflib
 import hashlib
 import re
 import threading
 import weakref
-from collections.abc import Callable, Collection, Iterator, Mapping, Sequence
+from collections.abc import Callable, Collection, Iterable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass, replace
 from functools import partial
@@ -67,6 +68,7 @@ from summarizer.audit import (
     AuditPublishedSentence,
     AuditRemovedClaim,
     AuditRemovedSentence,
+    AuditRewrittenSentence,
     AuditRemovedVerdictTotal,
     AuditSection,
     AuditSectionCitation,
@@ -142,6 +144,7 @@ from summarizer.verification import (
     Claim,
     ClaimAssessment,
     DraftSpan,
+    RepairAction,
     ClaimVerdict,
     EvidenceSelection,
     SourceLexicalIndex,
@@ -1168,8 +1171,40 @@ class _SentenceLedger:
     def __init__(self) -> None:
         self._seen: dict[str, None] = {}
         self._failed: dict[str, tuple[str, str, tuple[AuditRemovedClaim, ...]]] = {}
+        # A repaired sentence's text, mapped to the sentence that replaced it
+        # in the next pass's draft.
+        self._rewrites: dict[str, str] = {}
 
     def record(self, result: VerificationResult) -> None:
+        # A later pass differs from the one before only by its repairs. A
+        # changed run pairs its sentences only when certain: every original in
+        # it carries a non-removal repair record, so each produced at least one
+        # sentence, and the run kept its length, so each produced exactly one.
+        # A replacement must also be new text, not a sentence the earlier pass
+        # already held. Anything else stays removed.
+        rewritten_spans = {
+            (event.span_id, event.original_hash)
+            for event in (*result.repairs, *result.rejected_repairs)
+            if event.action is not RepairAction.REMOVE
+        }
+        for before, after in zip(result.pass_results, result.pass_results[1:]):
+            old = [span.text.strip() for span in before.spans]
+            new = [span.text.strip() for span in after.spans]
+            matcher = difflib.SequenceMatcher(a=old, b=new, autojunk=False)
+            for tag, i1, i2, j1, j2 in matcher.get_opcodes():
+                if tag != "replace" or i2 - i1 != j2 - j1:
+                    continue
+                if any(
+                    (span.span_id, span.content_hash) not in rewritten_spans
+                    for span in before.spans[i1:i2]
+                ):
+                    continue
+                for offset, i in enumerate(range(i1, i2)):
+                    original, replacement = old[i], new[j1 + offset]
+                    if original and replacement and replacement not in old:
+                        # The first pairing stands: a later subset of the same
+                        # passes only drops sentences.
+                        self._rewrites.setdefault(original, replacement)
         for passed in result.pass_results:
             assessments = {
                 assessment.claim_id: assessment for assessment in passed.assessments
@@ -1215,7 +1250,7 @@ class _SentenceLedger:
         """
         removed: list[AuditRemovedSentence] = []
         for text in self._seen:
-            if text in published:
+            if text in published or self._rewrite_published(text, published):
                 continue
             failure = self._failed.get(text)
             if failure is None and text in orphaned:
@@ -1229,6 +1264,50 @@ class _SentenceLedger:
                 AuditRemovedSentence(text=text, verdict=verdict, reason=reason, claims=claims)
             )
         return tuple(removed)
+
+    def forget_rewrites(self, texts: Iterable[str]) -> None:
+        for text in texts:
+            self._rewrites.pop(text.strip(), None)
+
+    def _endpoint(self, text: str) -> str:
+        # With several repair passes a sentence can be rewritten more than
+        # once. Follow the chain to the last rewrite.
+        seen = {text}
+        while (following := self._rewrites.get(text)) is not None and following not in seen:
+            seen.add(following)
+            text = following
+        return text
+
+    def _rewrite_published(self, text: str, published: Collection[str]) -> bool:
+        endpoint = self._endpoint(text)
+        return endpoint != text and endpoint in published
+
+    def rewritten(self, published: Collection[str]) -> tuple[AuditRewrittenSentence, ...]:
+        """Failed sentences whose repair rewrite was verified and published, in order.
+
+        A sentence repaired more than once is reported once, from its first
+        text to the rewrite that published. The rewrites in between are not
+        originals and are not reported.
+        """
+        intermediate = set(self._rewrites.values())
+        rewritten: list[AuditRewrittenSentence] = []
+        for text in self._seen:
+            failure = self._failed.get(text)
+            if (
+                text in published
+                or text in intermediate
+                or failure is None
+                or not self._rewrite_published(text, published)
+            ):
+                continue
+            rewritten.append(
+                AuditRewrittenSentence(
+                    original_text=text,
+                    original_verdict=failure[0],
+                    replacement_text=self._endpoint(text),
+                )
+            )
+        return tuple(rewritten)
 
 
 def _unresolved_reason(code: str) -> str:
@@ -1601,6 +1680,7 @@ def _preservation(
     published_words: int,
     removed: Sequence[AuditRemovedSentence],
     unresolved: Sequence[AuditUnresolvedSentence] | None = None,
+    rewritten: Sequence[AuditRewrittenSentence] = (),
 ) -> AuditPreservation:
     """What verification kept of a draft, counted with the pipeline's `word_count`.
 
@@ -1617,6 +1697,7 @@ def _preservation(
         removed_sentences=len(removed),
         removed_words=sum(word_count(item.text) for item in removed),
         removed_by_verdict=removed_verdict_totals(removed),
+        rewritten_sentences=len(rewritten) or None,
         unresolved_sentences=len(unresolved) if unresolved else None,
         unresolved_words=(
             sum(word_count(item.text) for item in unresolved) if unresolved else None
@@ -1640,6 +1721,7 @@ def _assembled_preservation(
         removed_sentences=sum(item.removed_sentences for item in records),
         removed_words=sum(item.removed_words for item in records),
         removed_by_verdict=_summed_verdicts(records),
+        rewritten_sentences=sum(item.rewritten_sentences or 0 for item in records) or None,
         unresolved_sentences=(
             sum(item.unresolved_sentences or 0 for item in records) if unresolved else None
         ),
@@ -1670,6 +1752,8 @@ class _VerifiedPublication:
     removed: tuple[AuditRemovedSentence, ...]
     generations: tuple[GenerationResult, ...]
     substitutions: tuple[AuditSubstitution, ...] = ()
+    # Failed sentences published in their repaired wording; never in `removed`.
+    rewritten: tuple[AuditRewrittenSentence, ...] = ()
     # The draft as it entered the first verification pass, with a cut-off last
     # sentence (removed before verification) still counted.
     draft_sentences: int = 0
@@ -1788,7 +1872,11 @@ def _verify_publication(
         if not result.failed and result.pass_results
         else frozenset()
     )
+    # A sentence swapped for its source sentence is recorded as a substitution
+    # and stays removed; only a repair rewrite is credited here.
+    ledger.forget_rewrites(item.original_text for item in substitutions)
     removed = ledger.removed(published, orphaned=orphaned)
+    rewritten = ledger.rewritten(published)
     # An orphaned sentence was supported in a finished pass, so it is never
     # also unresolved.
     unresolved = (
@@ -1816,6 +1904,7 @@ def _verify_publication(
         removed=removed,
         generations=generations,
         substitutions=substitutions,
+        rewritten=rewritten,
         unresolved=unresolved,
         draft_sentences=draft_spans + (1 if unfinished is not None else 0),
         draft_words=word_count(draft) + (word_count(unfinished) if unfinished else 0),
@@ -2242,6 +2331,8 @@ class SectionPublication:
     unresolved_sentences: tuple[AuditUnresolvedSentence, ...] = ()
     # Set when this section's draft went through verification.
     preservation: AuditPreservation | None = None
+    # Failed sentences published in their repaired wording.
+    rewritten_sentences: tuple[AuditRewrittenSentence, ...] = ()
 
 
 _INCOMPLETE_WARNING = "verification_incomplete"
@@ -2571,6 +2662,7 @@ def finalize_sections(
             words=word_count(text),
             kind=outcome.kind,
             unresolved_sentences=unresolved,
+            rewritten_sentences=outcome.rewritten,
             preservation=_preservation(
                 draft_sentences=outcome.draft_sentences,
                 draft_words=outcome.draft_words,
@@ -2578,6 +2670,7 @@ def finalize_sections(
                 published_words=word_count(text),
                 removed=removed,
                 unresolved=unresolved,
+                rewritten=outcome.rewritten,
             ),
             **common,
         )
@@ -2894,6 +2987,9 @@ def finalize_assembled_summary(
                 removed_sentences=tuple(
                     removed for pub in ordered for removed in pub.removed_sentences
                 ),
+                rewritten_sentences=tuple(
+                    item for pub in ordered for item in pub.rewritten_sentences
+                ),
                 headings=assembled.headings,
                 section_words=assembled.section_words,
                 preservation=preservation,
@@ -3068,6 +3164,7 @@ def _finalize_summary(
             ),
             published_words=word_count(final_text),
             removed=outcome.removed,
+            rewritten=outcome.rewritten,
         )
         if outcome is not None
         else None
@@ -3100,6 +3197,7 @@ def _finalize_summary(
                 sentences=published,
                 removed_sentences=outcome.removed if outcome is not None else (),
                 substitutions=outcome.substitutions if outcome is not None else (),
+                rewritten_sentences=outcome.rewritten if outcome is not None else (),
                 preservation=preservation,
             )
             if published is not None

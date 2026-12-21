@@ -58,7 +58,7 @@
 </script>
 
 <div class="app">
-	<a class="skip-link" href="#main">Skip to content</a>
+	<a title="Jump past the header to the page content" class="skip-link" href="#main">Skip to content</a>
 	<AppHeader />
 	<div class="connection" aria-live="polite">
 		{#if !online}

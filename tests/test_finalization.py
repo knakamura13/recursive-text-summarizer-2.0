@@ -1404,8 +1404,18 @@ def test_an_unsupported_sentence_is_rewritten_from_its_evidence_once_before_it_i
     audit = json.loads(audit_path.read_text(encoding="utf-8"))
     assert [item["pass_index"] for item in audit["verification"]["passes"]] == [1, 2]
     assert audit["publication"]["kind"] == "verified_subset"
+    # The sentence whose rewrite published is rewritten, not removed. The one
+    # whose rewrite was dropped stays removed, and so does its rewrite.
     removed = [item["text"] for item in audit["publication"]["removed_sentences"]]
-    assert removed == [_EMBELLISHED, _INVENTED, "Fishermen celebrated with songs."]
+    assert removed == [_INVENTED, "Fishermen celebrated with songs."]
+    assert audit["publication"]["rewritten_sentences"] == [{
+        "original_text": _EMBELLISHED,
+        "original_verdict": "insufficiently_supported",
+        "replacement_text": _FERRY,
+    }]
+    preservation = audit["publication"]["preservation"]
+    assert preservation["removed_sentences"] == 2
+    assert preservation["rewritten_sentences"] == 1
     usage = {item["prompt_version"] for item in audit["verification"]["usage"]
              if item["phase"] == "repair"}
     assert usage == {"verification-rewrite/3"}
@@ -1439,9 +1449,43 @@ def test_an_unusable_rewrite_costs_only_its_own_sentence(tmp_path, unusable) -> 
     audit = json.loads(audit_path.read_text(encoding="utf-8"))
     assert [item["pass_index"] for item in audit["verification"]["passes"]] == [1, 2]
     removed = [item["text"] for item in audit["publication"]["removed_sentences"]]
-    assert removed == [_EMBELLISHED, _INVENTED]
+    assert removed == [_INVENTED]
+    rewritten = audit["publication"]["rewritten_sentences"]
+    assert [(item["original_text"], item["replacement_text"]) for item in rewritten] == [
+        (_EMBELLISHED, _FERRY)
+    ]
     assert "rewrite_unusable" in audit["verification"]["warning_codes"]
     assert "repair_failed" not in audit["verification"]["warning_codes"]
+
+
+def test_a_published_rewrite_is_not_reported_as_removed(tmp_path) -> None:
+    run, provider, audit_path = _finalize_draft(
+        tmp_path,
+        source=f"{_KEPT} {_FERRY}",
+        draft=f"{_KEPT} {_EMBELLISHED}",
+        decide=_supported_when_quoted,
+        rewrite=lambda text: _FERRY,
+    )
+
+    result = run()
+
+    # Every sentence publishes, one in its rewritten wording, so nothing was removed.
+    assert result.text == f"{_KEPT} {_FERRY}"
+    audit = json.loads(audit_path.read_text(encoding="utf-8"))
+    publication = audit["publication"]
+    assert publication["kind"] == "editorial"
+    assert [item["action"] for item in audit["verification"]["repairs"]] == ["replace"]
+    assert publication["removed_sentences"] == []
+    assert publication["rewritten_sentences"] == [{
+        "original_text": _EMBELLISHED,
+        "original_verdict": "insufficiently_supported",
+        "replacement_text": _FERRY,
+    }]
+    preservation = publication["preservation"]
+    assert preservation["published_sentences"] == 2
+    assert preservation["removed_sentences"] == 0
+    assert preservation["removed_words"] == 0
+    assert preservation["rewritten_sentences"] == 1
 
 
 def test_a_rewrite_answer_with_no_usable_record_drops_the_sentences_without_a_second_pass(
@@ -2246,3 +2290,131 @@ def test_an_unverified_draft_inside_the_band_sends_no_trim_request(tmp_path) -> 
 
     assert _trim_requests(provider) == []
     assert result.text == editorial
+
+
+_GULLS = "Gulls nested on the pier."
+_GULLS_LOUD = "Gulls nested loudly on the pier every night."
+_CRANE = "A crane lifted the nets."
+_CRANE_RED = "A red crane lifted the heavy nets."
+
+
+def _audit_sentences(audit_path):
+    publication = json.loads(audit_path.read_text(encoding="utf-8"))["publication"]
+    removed = [item["text"] for item in publication["removed_sentences"]]
+    rewritten = [
+        (item["original_text"], item["replacement_text"])
+        for item in publication.get("rewritten_sentences", [])
+    ]
+    return removed, rewritten
+
+
+def test_a_split_rewrite_beside_a_dropped_sentence_does_not_hide_the_drop(tmp_path) -> None:
+    rewrites = {_INVENTED: None, _EMBELLISHED: f"{_FERRY} {_GULLS}"}
+    run, _, audit_path = _finalize_draft(
+        tmp_path,
+        source=f"{_KEPT} {_FERRY} {_GULLS}",
+        draft=f"{_KEPT} {_INVENTED} {_EMBELLISHED}",
+        decide=_supported_when_quoted,
+        rewrite=lambda text: rewrites[text.strip()],
+    )
+
+    result = run()
+
+    assert result.text == f"{_KEPT} {_FERRY} {_GULLS}"
+    removed, rewritten = _audit_sentences(audit_path)
+    # Which new sentence replaced which original is not certain, so neither
+    # original is reported as rewritten.
+    assert _INVENTED in removed
+    assert _EMBELLISHED in removed
+    assert rewritten == []
+
+
+def test_a_rewrite_that_repeats_a_published_sentence_stays_removed(tmp_path) -> None:
+    run, _, audit_path = _finalize_draft(
+        tmp_path,
+        source=f"{_KEPT} {_FERRY}",
+        draft=f"{_KEPT} {_EMBELLISHED}",
+        decide=_supported_when_quoted,
+        rewrite=lambda text: _KEPT,
+    )
+
+    run()
+
+    removed, rewritten = _audit_sentences(audit_path)
+    assert removed == [_EMBELLISHED]
+    assert rewritten == []
+
+
+def test_a_rewrite_that_fails_the_second_pass_leaves_the_original_removed(tmp_path) -> None:
+    run, _, audit_path = _finalize_draft(
+        tmp_path,
+        source=f"{_KEPT} {_FERRY}",
+        draft=f"{_KEPT} {_GULLS_LOUD}",
+        decide=_supported_when_quoted,
+        rewrite=lambda text: "Gulls nested quietly on the pier.",
+    )
+
+    result = run()
+
+    assert result.text == _KEPT
+    removed, rewritten = _audit_sentences(audit_path)
+    assert _GULLS_LOUD in removed
+    assert rewritten == []
+
+
+def test_only_the_published_rewrite_of_two_failed_sentences_is_rewritten(tmp_path) -> None:
+    rewrites = {_CRANE_RED: _CRANE, _GULLS_LOUD: "Gulls nested quietly on the pier."}
+    run, _, audit_path = _finalize_draft(
+        tmp_path,
+        source=f"{_KEPT} {_CRANE}",
+        draft=f"{_KEPT} {_CRANE_RED} {_GULLS_LOUD}",
+        decide=_supported_when_quoted,
+        rewrite=lambda text: rewrites[text.strip()],
+    )
+
+    result = run()
+
+    assert result.text == f"{_KEPT} {_CRANE}"
+    removed, rewritten = _audit_sentences(audit_path)
+    assert rewritten == [(_CRANE_RED, _CRANE)]
+    assert _GULLS_LOUD in removed
+    assert _CRANE_RED not in removed
+
+
+def test_a_rewrite_dropped_as_a_back_reference_leaves_the_original_removed(tmp_path) -> None:
+    back_reference = "They also lifted the nets."
+    rewrites = {_INVENTED: None, _CRANE_RED: back_reference}
+    run, _, audit_path = _finalize_draft(
+        tmp_path,
+        source=f"{_KEPT} {back_reference}",
+        draft=f"{_KEPT} {_INVENTED} {_CRANE_RED}",
+        decide=_supported_when_quoted,
+        rewrite=lambda text: rewrites[text.strip()],
+    )
+
+    result = run()
+
+    assert back_reference not in result.text
+    removed, rewritten = _audit_sentences(audit_path)
+    assert _CRANE_RED in removed
+    assert rewritten == []
+
+
+def test_a_sentence_repaired_twice_is_rewritten_to_its_published_endpoint(tmp_path) -> None:
+    middle = "A red crane lifted the nets."
+    rewrites = {_CRANE_RED: middle, middle: _CRANE}
+    run, _, audit_path = _finalize_draft(
+        tmp_path,
+        source=f"{_KEPT} {_CRANE}",
+        draft=f"{_KEPT} {_CRANE_RED}",
+        decide=_supported_when_quoted,
+        rewrite=lambda text: rewrites[text.strip()],
+        max_repair_passes=2,
+    )
+
+    result = run()
+
+    assert result.text == f"{_KEPT} {_CRANE}"
+    removed, rewritten = _audit_sentences(audit_path)
+    assert rewritten == [(_CRANE_RED, _CRANE)]
+    assert removed == []

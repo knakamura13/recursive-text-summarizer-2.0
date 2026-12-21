@@ -16,6 +16,7 @@ from summarizer.providers.base import (
     GenerationRequest,
     ProviderConnectionError,
     ProviderRequestError,
+    OutputLimitError,
     ProviderResponseError,
     ProviderServerError,
     ProviderTimeoutError,
@@ -115,7 +116,7 @@ def test_a_summary_schema_is_sent_with_the_local_decoder_constraints() -> None:
 def test_a_response_cut_at_the_output_limit_names_the_limit() -> None:
     provider, _ = provider_for(lambda _: httpx.Response(200, json=completion('{"summ', "length")))
 
-    with pytest.raises(ProviderResponseError, match="output token limit of 512"):
+    with pytest.raises(OutputLimitError, match="output token limit of 512"):
         provider.generate(REQUEST)
 
 
