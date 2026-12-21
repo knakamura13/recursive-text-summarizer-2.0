@@ -1595,3 +1595,15 @@ def test_a_contradiction_repair_still_applies_when_the_rewrite_in_its_pass_is_un
     assert result.failure_codes == ("repair_reverification_failed",)
     assert "rewrite_unusable" in result.diagnostic_codes
     assert "repair_failed" not in result.diagnostic_codes
+
+
+def test_verification_cache_key_is_raised_for_rewrite_records():
+    # Whole verification results are cached by this key. Results cached before
+    # per-record rewrite parsing must not be reused.
+    import inspect
+    import re
+
+    import summarizer.verification as verification_module
+
+    versions = re.findall(r'prompt_version="verification/(\d+)"', inspect.getsource(verification_module))
+    assert versions and min(int(v) for v in versions) >= 17
