@@ -2049,6 +2049,15 @@ def _keep_span_spacing(proposal: RepairProposal, span: DraftSpan) -> RepairPropo
     return replace(proposal, replacement=f"{leading}{body}{trailing}")
 
 
+def _repeats_its_span(proposal: RepairProposal, span: DraftSpan) -> bool:
+    """Whether a proposal would leave the draft as it is.
+
+    Applying one changes nothing, so the pass after it would verify the same
+    text again.
+    """
+    return _keep_span_spacing(proposal, span).replacement == span.text
+
+
 def parse_repair_proposals(
     text: str, *, items: Sequence[RepairWorkItem]
 ) -> tuple[RepairProposal, ...]:
@@ -2057,8 +2066,8 @@ def parse_repair_proposals(
     An unusable record costs only its own span. That span keeps its text and
     its contradicted verdict, so publication drops it. A record is unusable
     when it names a span that was not asked about or is named twice, carries
-    another hash, is not the record schema, is not a valid proposal, or
-    leaves out a supported anchor. A span with no record is left as it was.
+    another hash, is not the record schema, is not a valid proposal, repeats
+    its span's text, or leaves out a supported anchor. A span with no record is left as it was.
     Only an answer that is not one object holding a list of repairs raises
     `VerificationResponseError`.
     """
@@ -2092,7 +2101,9 @@ def parse_repair_proposals(
             )
         except ValueError:
             continue
-        if any(anchor not in proposal.replacement for anchor in item.preserved_anchors):
+        if any(
+            anchor not in proposal.replacement for anchor in item.preserved_anchors
+        ) or _repeats_its_span(proposal, item.span):
             continue
         proposals.append(proposal)
     return tuple(proposals)
@@ -2106,8 +2117,8 @@ def parse_rewrite_proposals(
     A rewrite replaces a span that is otherwise dropped, so an unusable record
     costs only its own span: that span keeps its text and its verdict. A record
     is unusable when it names a span that was not asked about or is named
-    twice, carries another hash, removes the span, has no text, or leaves out
-    a supported anchor. A span with no record is left as it was. A span the
+    twice, carries another hash, removes the span, has no text, repeats the
+    span's text, or leaves out a supported anchor. A span with no record is left as it was. A span the
     answer removes also stays in the draft: publication drops it, and can then
     see when the next sentence refers back to it. A record that is not the
     record schema (a missing or null field, an unknown action, an extra key)
@@ -2139,14 +2150,15 @@ def parse_rewrite_proposals(
             or any(anchor not in repair.replacement for anchor in item.preserved_anchors)
         ):
             continue
-        proposals.append(
-            RepairProposal(
-                span_id=repair.span_id,
-                original_hash=repair.original_hash,
-                action=repair.action,
-                replacement=repair.replacement,
-            )
+        proposal = RepairProposal(
+            span_id=repair.span_id,
+            original_hash=repair.original_hash,
+            action=repair.action,
+            replacement=repair.replacement,
         )
+        if _repeats_its_span(proposal, item.span):
+            continue
+        proposals.append(proposal)
     return tuple(proposals)
 
 
@@ -3941,7 +3953,7 @@ def verify_and_repair(
     return coordinator.resolve(
         stage="verification",
         work_id=work_id,
-        prompt_version="verification/24",
+        prompt_version="verification/25",
         schema_version="verification/1",
         input_value={
             "source_id": source_id,
