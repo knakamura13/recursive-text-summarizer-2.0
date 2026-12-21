@@ -72,6 +72,6 @@ def read_source(path: str | Path, *, encoding: str = "utf-8") -> SourceDocument:
         ) from error
     except OSError as error:
         raise SourceReadError(
-            f"could not read {source_path} using {encoding}"
+            f"could not read {source_path}: {error.strerror or type(error).__name__}"
         ) from error
     return ingest_text(text, path=source_path)
