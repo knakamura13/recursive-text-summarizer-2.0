@@ -121,7 +121,7 @@ class _Verifier:
 
 PASSAGE = (
     "Freight volumes rose across the U.S. The harbor authority closed a second pier "
-    "after severe storm damage. Rail traffic was flat."
+    "after severe winter storm damage. Rail traffic was flat."
 )
 
 
@@ -147,7 +147,7 @@ def test_source_sentence_ending_in_abbreviation_is_not_joined_to_the_next():
         )
     )
     result = verify_and_repair(
-        "Freight volumes rose after severe storm damage.",
+        "Freight volumes rose after severe winter storm damage.",
         source_id="a" * 64,
         source_index=index,
         runtime=VerificationRuntime(
