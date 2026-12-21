@@ -74,8 +74,11 @@ def summarize_direct(
     max_output_tokens: int | None = None,
     coordinator: CacheCoordinator | None = None,
     observer: RuntimeObserver | None = None,
+    summary_ratio: float | None = None,
 ) -> SummaryNode:
     """Summarize a whole document in a single call.
+
+    `summary_ratio` is the run's target length over the document's length.
 
     Reuses the leaf request builder, parser, and provenance validator, so a
     direct result is the same record the rest of the hierarchy consumes. The
@@ -92,6 +95,7 @@ def summarize_direct(
         model=model,
         timeout_seconds=timeout_seconds,
         max_output_tokens=max_output_tokens,
+        summary_ratio=summary_ratio,
     )
     item = ObservedItem(
         kind="leaf",
@@ -113,6 +117,7 @@ def summarize_direct(
                 model=model,
                 timeout_seconds=timeout_seconds,
                 max_output_tokens=max_output_tokens,
+                summary_ratio=summary_ratio,
             ),
             item,
             provider,

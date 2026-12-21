@@ -427,4 +427,4 @@ def test_prompt_version_is_bound_into_the_fences() -> None:
     finally:
         merge.MERGE_PROMPT_VERSION = original
 
-    assert MERGE_PROMPT_VERSION == "merge-prompt/8"
+    assert MERGE_PROMPT_VERSION == "merge-prompt/9"
