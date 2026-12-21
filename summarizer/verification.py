@@ -878,19 +878,65 @@ def _stem(word: str) -> str:
     return _STEMMER.stem(_IRREGULAR_FORMS.get(word, word))
 
 
+# A word for the overlap floor. It also holds a combining circumflex, which
+# NFC leaves in place over a Greek letter or a digit ("β̂1").
+_CONTENT_TERM = re.compile(r"[^\W_](?:[^\W_]|\u0302)*", re.UNICODE)
+# The modifier and combining circumflex that put a hat on a math symbol.
+_HAT_MARKS = frozenset("\u02c6\u0302")
+
+
+def _greek_letter_name(character: str) -> str | None:
+    """The letter's name ("beta" for β), or None for any other character."""
+    name = unicodedata.name(character, "")
+    if not name.startswith(("GREEK SMALL LETTER ", "GREEK CAPITAL LETTER ")):
+        return None
+    return name.split(" LETTER ", 1)[1].split()[0].casefold()
+
+
+def _spoken_parts(word: str) -> list[str]:
+    """`word`, or the words a summary may spell it with when it is a symbol.
+
+    A word with one Greek letter or a hat mark is a symbol. Each Greek letter
+    becomes its name and each hat mark becomes "hat", so "βˆ1" matches the
+    spelled-out "beta-hat-1" (#262). A Greek word of two or more letters stays
+    whole, so letters it shares with another word do not count as stated.
+    """
+    if word.isascii():
+        return [word]
+    names = [_greek_letter_name(character) for character in word]
+    has_hat = any(character in _HAT_MARKS for character in word)
+    if not has_hat and sum(name is not None for name in names) != 1:
+        return [word]
+    parts: list[str] = []
+    run = ""
+    for character, name in zip(word, names, strict=True):
+        spoken = "hat" if character in _HAT_MARKS else name
+        if spoken is None:
+            run += character
+            continue
+        if run:
+            parts.append(run)
+            run = ""
+        parts.append(spoken)
+    if run:
+        parts.append(run)
+    return parts
+
+
 def _content_word_sequence(text: str) -> list[str]:
     """`text`'s content words in order, with common suffixes stripped.
 
     A word in a script without spaces between words can't be told apart from
-    its neighbours, so it is left out.
+    its neighbours, so it is left out. A math symbol counts as the words of
+    its spelled-out form.
     """
     normalized = unicodedata.normalize("NFC", text).casefold()
     words: list[str] = []
-    for match in _TERM.finditer(normalized):
+    for match in _CONTENT_TERM.finditer(normalized):
         word = match.group()
         if word in _FUNCTION_WORDS or _is_unsegmented(word):
             continue
-        words.append(_stem(word))
+        words.extend(_stem(part) for part in _spoken_parts(word) if part not in _FUNCTION_WORDS)
     return words
 
 
@@ -961,19 +1007,22 @@ def unstated_text(text: str, quotes: Sequence[str]) -> str | None:
     normalized = unicodedata.normalize("NFC", text)
     best: tuple[int, int, int] | None = None
     run_start = run_end = run_words = 0
-    for match in _TERM.finditer(normalized):
+    for match in _CONTENT_TERM.finditer(normalized):
         word = match.group().casefold()
         if word in _FUNCTION_WORDS or _is_unsegmented(word):
             continue
-        if _stem(word) in quoted:
-            run_words = 0
-            continue
-        if run_words == 0:
-            run_start = match.start()
-        run_end = match.end()
-        run_words += 1
-        if best is None or run_words > best[2]:
-            best = (run_start, run_end, run_words)
+        for part in _spoken_parts(word):
+            if part in _FUNCTION_WORDS:
+                continue
+            if _stem(part) in quoted:
+                run_words = 0
+                continue
+            if run_words == 0:
+                run_start = match.start()
+            run_end = match.end()
+            run_words += 1
+            if best is None or run_words > best[2]:
+                best = (run_start, run_end, run_words)
     if best is None:
         return None
     return normalized[best[0] : best[1]]
@@ -3806,7 +3855,7 @@ def verify_and_repair(
     return coordinator.resolve(
         stage="verification",
         work_id=work_id,
-        prompt_version="verification/18",
+        prompt_version="verification/22",
         schema_version="verification/1",
         input_value={
             "source_id": source_id,
