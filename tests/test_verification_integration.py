@@ -1402,11 +1402,26 @@ def test_a_restored_source_sentence_does_not_hide_an_unfinished_ending(tmp_path)
 
 
 
-def test_verification_results_cached_before_per_record_rewrites_are_not_reused(
-    tmp_path, monkeypatch
+@pytest.mark.parametrize(
+    "old_key",
+    [
+        # The all-or-nothing rewrite parse and the verification-rewrite/2 prompt.
+        "verification/12",
+        # An overlap floor that split a math symbol's glyph from its spelled
+        # form (#262), and the benchmark builds of #256 and #257 that kept it.
+        "verification/18",
+        "verification/19",
+        "verification/20",
+        "verification/21",
+        # Quotes that wrote a hat or epsilon in another form than the source (#241).
+        "verification/22",
+        # The draft splitter that broke sentences after titles and et al. (#240).
+        "verification/23",
+    ],
+)
+def test_verification_results_cached_by_older_code_are_not_reused(
+    tmp_path, monkeypatch, old_key
 ) -> None:
-    # Results cached under verification/12 came from the all-or-nothing rewrite
-    # parse and the verification-rewrite/2 prompt; neither may be reused now.
     stages: list[str] = []
     original_resolve = CacheCoordinator.resolve
 
@@ -1434,4 +1449,4 @@ def test_verification_results_cached_before_per_record_rewrites_are_not_reused(
     )
 
     assert stages
-    assert "verification/12" not in stages
+    assert old_key not in stages
