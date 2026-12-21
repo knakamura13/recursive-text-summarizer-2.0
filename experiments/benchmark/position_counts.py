@@ -15,7 +15,8 @@ a lexical estimate, not the pipeline's own evidence. Content units and
 verified claims are counted by the segment ids the pipeline recorded.
 
 It reads a hierarchical run with at least one merge: the run's record in the
-cache directory (`runs/ID.json`, `objects/`), and its audit.
+cache directory (`runs/ID.json`, `objects/`), and its audit. A run that writes
+its summary section by section has no single editorial and is refused.
 """
 
 from __future__ import annotations
@@ -82,12 +83,15 @@ def stage_counts(
     root: Mapping,
     editorial: str,
     publication: Mapping,
+    passage_parents: Mapping[str, str],
 ) -> dict[str, object]:
     """Counts per source segment at each stage of one run.
 
     `segments` are the run's source segments with their text, `leaves` the
     leaf records in the same order, `root` the root record, `editorial` the
     editorial's text, and `publication` the audit's publication record.
+    `passage_parents` names the segment each verification passage lies in: the
+    verifier splits a long segment into passages with ids of their own.
     """
     ordered = sorted(segments, key=lambda segment: segment["order"])
     order = {segment["segment_id"]: index for index, segment in enumerate(ordered)}
@@ -104,7 +108,10 @@ def stage_counts(
             if claim["verdict"] != "insufficiently_supported":
                 continue
             insufficient[index] += 1
-            examined = {order.get(identifier) for identifier in claim["evidence_ids"]}
+            examined = {
+                order.get(passage_parents.get(identifier, identifier))
+                for identifier in claim["evidence_ids"]
+            }
             if index not in examined:
                 misdirected[index] += 1
     return {
@@ -139,6 +146,11 @@ def run_counts(audit_path: Path, cache_dir: Path, run_id: str) -> dict[str, obje
     )
     if not merges:
         raise SystemExit(f"run {run_id} has no merge: nothing to compare by position")
+    if "editorial-final" not in keys:
+        raise SystemExit(
+            f"run {run_id} has no whole-document editorial: a run written section "
+            "by section is not supported"
+        )
     segments = _payload(cache_dir, keys["segmentation"])
     leaf_ids = sorted(work_id for work_id in keys if re.fullmatch(r"S\d+", work_id))
     editorial = _payload(cache_dir, keys["editorial-final"])
@@ -148,6 +160,11 @@ def run_counts(audit_path: Path, cache_dir: Path, run_id: str) -> dict[str, obje
         root=_payload(cache_dir, keys[merges[-1]]),
         editorial=editorial["text"],
         publication=audit["publication"],
+        passage_parents={
+            segment["segment_id"]: segment["parent_segment_id"]
+            for segment in audit["source_segments"]
+            if segment.get("parent_segment_id") is not None
+        },
     )
 
 
