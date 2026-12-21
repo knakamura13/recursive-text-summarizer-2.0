@@ -586,3 +586,15 @@ def test_a_dropped_hat_or_a_closed_line_break_is_not_in_evidence(quote, passage)
 def test_a_letter_without_its_hat_or_a_bare_hat_is_not_in_evidence(quote, passage) -> None:
     with pytest.raises(VerificationResponseError, match="quote not in evidence"):
         _one_claim_findings([quote], passage)
+
+
+def test_verification_cache_key_is_raised_for_quote_forms():
+    # Whole verification results are cached by this key. Results cached before
+    # the quote forms from #241 must not be reused.
+    import inspect
+    import re
+
+    import summarizer.verification as verification_module
+
+    versions = re.findall(r'prompt_version="verification/(\d+)"', inspect.getsource(verification_module))
+    assert versions and min(int(v) for v in versions) >= 16

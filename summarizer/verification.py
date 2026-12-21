@@ -3799,7 +3799,7 @@ def verify_and_repair(
     return coordinator.resolve(
         stage="verification",
         work_id=work_id,
-        prompt_version="verification/13",
+        prompt_version="verification/16",
         schema_version="verification/1",
         input_value={
             "source_id": source_id,
