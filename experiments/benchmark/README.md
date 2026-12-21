@@ -46,8 +46,30 @@ The target length is 10% of the source's words, rounded to the nearest 10, unles
 
 `run.json` records the commit and whether `summarizer/` had uncommitted changes. When the run uses llama-server, it also records the model file, the context size, the server build and the sampling settings. Use a fresh label for each configuration. A recorded run is never overwritten.
 
+## Judging and analysis tools
+
+These tools take every root and directory as an argument and write nothing into this repository. Each script's docstring gives its full usage.
+
+- `blind_packets.py` splits the packets from `score.py packets` into blind parts in a seeded random order, so a judge cannot tell which run or model a part came from. Large packets become one coverage part and grounding parts of at most `--max-grounding` sentences. `collect` checks each part's labels and appends the valid ones to `labels/<stem>.jsonl`.
+- `draft_from_trace.py` rebuilds the draft that entered verification from a run's request trace, and counts how many of its sentences were published or removed.
+- `removed_packets.py` builds blind grounding packets from the sentences verification removed, mixed with an equal number of published sentences from the same documents as controls. `removed_report.py` tabulates the judge's labels by kind, removal cause, quant and document.
+- `report_cols.py` prints selected columns of a run's `report.json`, or its coverage by source third.
+
+```sh
+python experiments/benchmark/blind_packets.py prepare --out BLIND ROOT:qwen4-v1
+python experiments/benchmark/blind_packets.py collect --dir BLIND
+python experiments/benchmark/removed_packets.py --root ROOT --root experiments/benchmark/public \
+  --traces ROOT/logs/trace --rubric RUBRIC_PACKET.json --out REMOVED
+python experiments/benchmark/removed_report.py REMOVED --quant iq2m
+python experiments/benchmark/report_cols.py columns --root ROOT qwen4-v1
+```
+
 ## Known limits
 
 - When the summarizer and the local judge are the same model, the judge may favor its own output. Run the summarizer on a different model, or compare against the Claude judges.
 - Hand labels are written by Claude Opus 5.5 on a sample of tasks, and the Claude judge runs on Sonnet 5.5. Neither one drafted the key points, which Claude Fable 5.2 did. All three are one model family, so the hand labels are a weaker check than labels written by a person.
 - A key point scored "partial" counts as half. Local judges have tended to score partial matches as full (#150), and the leniency column measures that.
+
+## Leaf coverage check (E1 diagnostic)
+
+`coverage_check.py run RUN_DIR` counts the leaf content units that the published summary reaches, offline, from `audit.json` and `summary.txt`. The audit stores no content-unit text, so a unit counts as reached when a published sentence cites evidence from one of the unit's segments. `coverage_check.py compare RUNS_DIR...` ranks that share against judged coverage. On 17 audited documents from 5 labels (2026-12-16), Spearman was 0.60, but 13 of the 17 scored 1.0: segment-level matching is too coarse to track the judge. A real check needs unit text in the audit.
