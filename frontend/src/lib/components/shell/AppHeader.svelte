@@ -36,17 +36,17 @@
 </script>
 
 <header class="app-header">
-	<a class="brand" href="/" aria-label="Recursive Summarizer, Library"><span class="mark" aria-hidden="true">¶</span><span class="brand-name">Recursive Summarizer</span></a>
+	<a title="Go to the Library" class="brand" href="/" aria-label="Recursive Summarizer, Library"><span class="mark" aria-hidden="true">¶</span><span class="brand-name">Recursive Summarizer</span></a>
 	<nav aria-label="Main">
-		<a href="/" aria-current={path === '/' ? 'page' : undefined} class:section={path.startsWith('/documents')}
+		<a title="Show every Document in the Library" href="/" aria-current={path === '/' ? 'page' : undefined} class:section={path.startsWith('/documents')}
 			>Library</a
 		>
-		<a href="/settings" aria-current={path.startsWith('/settings') ? 'page' : undefined}>Settings</a>
+		<a title="Change the model servers and the defaults for new Runs" href="/settings" aria-current={path.startsWith('/settings') ? 'page' : undefined}>Settings</a>
 	</nav>
 	{#if run || importingCount > 0}
 		<div class="activity">
 			{#if run}
-				<a
+				<a title="Open the active Run"
 					class="run"
 					href={runHref}
 					aria-label="Active Run: {run.document_title}. {runStage}{runEta ? `, ${runEta}` : ''}"
@@ -60,7 +60,7 @@
 				</a>
 			{/if}
 			{#if importingCount > 0}
-				<a class="importing" href="/">Importing {importingCount}</a>
+				<a title="Go to the Library" class="importing" href="/">Importing {importingCount}</a>
 			{/if}
 		</div>
 	{/if}
@@ -92,6 +92,23 @@
 		white-space: nowrap;
 		color: var(--color-text);
 		text-decoration: none;
+		transition: opacity 120ms ease;
+	}
+
+	.brand-name {
+		text-decoration: underline;
+		text-decoration-color: transparent;
+		text-decoration-thickness: 1px;
+		text-underline-offset: 0.2em;
+		transition: text-decoration-color 120ms ease;
+	}
+
+	.brand:hover .brand-name {
+		text-decoration-color: var(--color-accent);
+	}
+
+	.brand:active {
+		opacity: 0.7;
 	}
 
 	.mark {
@@ -116,16 +133,30 @@
 		font-size: 0.9375rem;
 		font-weight: 500;
 		text-decoration: none;
+		transition:
+			color 120ms ease,
+			border-color 120ms ease;
 	}
 
 	nav a:hover {
 		color: var(--color-text);
+		border-bottom-color: var(--color-border-strong);
 	}
 
 	nav a[aria-current='page'],
 	nav a.section {
 		color: var(--color-text);
 		border-bottom-color: var(--color-accent);
+	}
+
+	/* Inside a Document the Library link leads back, so it still answers the pointer. */
+	nav a.section:hover {
+		border-bottom-color: var(--color-text);
+	}
+
+	nav a:active,
+	nav a[aria-current='page']:active {
+		color: var(--color-accent);
 	}
 
 	.activity {
@@ -151,10 +182,19 @@
 		text-decoration: none;
 		white-space: nowrap;
 		font-variant-numeric: tabular-nums;
+		transition:
+			background-color 120ms ease,
+			border-color 120ms ease,
+			color 120ms ease;
 	}
 
 	.activity a:hover {
 		border-color: var(--color-border-strong);
+		color: var(--color-text);
+	}
+
+	.activity a:active {
+		background: var(--color-surface);
 		color: var(--color-text);
 	}
 

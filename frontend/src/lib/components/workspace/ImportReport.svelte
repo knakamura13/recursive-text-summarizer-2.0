@@ -40,7 +40,7 @@
 </script>
 
 <details class="import-report" open={warnings > 0}>
-	<summary>
+	<summary title="Show or hide the Import report">
 		<span class="title">Import report</span>
 		<span class="headline">{headline}</span>
 	</summary>
@@ -97,6 +97,15 @@
 
 	.title {
 		font-weight: 600;
+		transition: color 120ms ease;
+	}
+
+	summary:hover .title {
+		color: var(--color-accent);
+	}
+
+	summary:active {
+		opacity: 0.7;
 	}
 
 	.headline {

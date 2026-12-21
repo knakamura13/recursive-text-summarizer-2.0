@@ -22,8 +22,8 @@
 
 <aside class="sidebar" aria-label="Library">
 	<div class="head">
-		<h2><a href="/">Library</a></h2>
-		<button type="button" class="button small" onclick={() => (importOpen = true)}>Import</button>
+		<h2><a title="Go to the Library" href="/">Library</a></h2>
+		<button title="Import files as new Documents" type="button" class="button small" onclick={() => (importOpen = true)}>Import</button>
 	</div>
 	<input
 		type="search"
@@ -105,7 +105,18 @@
 
 	.head a {
 		color: inherit;
-		text-decoration: none;
+		text-decoration: underline;
+		text-decoration-color: transparent;
+		text-decoration-thickness: 1px;
+		text-underline-offset: 0.2em;
+	}
+
+	.head a:hover {
+		text-decoration-color: var(--color-accent);
+	}
+
+	.head a:active {
+		color: var(--color-accent);
 	}
 
 	nav {
@@ -135,10 +146,18 @@
 		border-radius: 0 var(--radius-sm) var(--radius-sm) 0;
 		color: inherit;
 		text-decoration: none;
+		transition:
+			background-color 120ms ease,
+			border-color 120ms ease;
 	}
 
 	li a:hover {
 		background: var(--color-surface-elevated);
+	}
+
+	li a:active,
+	li a[aria-current='page']:active {
+		background: var(--color-surface);
 	}
 
 	li a[aria-current='page'] {

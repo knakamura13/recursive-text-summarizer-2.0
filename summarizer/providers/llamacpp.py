@@ -25,6 +25,7 @@ from summarizer.config import is_model_identity
 from summarizer.providers.base import (
     GenerationRequest,
     GenerationResult,
+    OutputLimitError,
     ProviderConnectionError,
     ProviderRateLimitError,
     ProviderRequestError,
@@ -270,7 +271,7 @@ class LlamaCppProvider:
                 if request.max_output_tokens is not None
                 else "the server's output limit"
             )
-            raise ProviderResponseError(
+            raise OutputLimitError(
                 f"llama-server stopped at {limit}; the response is incomplete"
             )
         if finish_reason not in (None, "stop"):
