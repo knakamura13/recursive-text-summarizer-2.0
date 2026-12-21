@@ -186,7 +186,7 @@ def test_verification_cache_key_is_raised_for_240():
     import re
 
     versions = re.findall(r'prompt_version="verification/(\d+)"', inspect.getsource(verification))
-    assert versions and min(int(v) for v in versions) >= 14
+    assert versions and min(int(v) for v in versions) >= 20
 
 
 def test_segmentation_and_legacy_chunker_keep_the_base_splitter():

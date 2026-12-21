@@ -65,7 +65,7 @@
 
 <div class="tabs" class:fill role="tablist" aria-label={label}>
 	{#each items as item, index (item.id)}
-		<button
+		<button title="Show {item.label}"
 			bind:this={buttons[index]}
 			type="button"
 			role="tab"
@@ -116,10 +116,18 @@
 		white-space: nowrap;
 		cursor: pointer;
 		touch-action: manipulation;
+		transition:
+			color 120ms ease,
+			border-color 120ms ease;
 	}
 
 	button:hover {
 		color: var(--color-text);
+		border-bottom-color: var(--color-border-strong);
+	}
+
+	button:active {
+		color: var(--color-accent);
 	}
 
 	button[aria-selected='true'] {

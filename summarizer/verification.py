@@ -584,6 +584,7 @@ def _terminal_result(
     failure_codes: Sequence[str],
     exhausted: bool,
     limitation_codes: Sequence[str] = (),
+    rejected_repairs: Sequence[RepairEvent] = (),
 ) -> VerificationResult:
     """Return a failure result with source passages removed from all pass snapshots."""
     redacted_passes = tuple(_redact_terminal_pass(item) for item in pass_results)
@@ -592,6 +593,7 @@ def _terminal_result(
         passes=tuple(item.assessments for item in redacted_passes),
         selections=tuple(item.selections for item in redacted_passes),
         repairs=tuple(repairs),
+        rejected_repairs=tuple(rejected_repairs),
         generations=tuple(_redact_generation(item) for item in generations),
         diagnostic_codes=tuple(diagnostic_codes),
         exhausted=exhausted,
@@ -687,6 +689,10 @@ class VerificationResult:
     warning_codes: tuple[str, ...] = ()
     limitation_codes: tuple[str, ...] = ()
     failure_codes: tuple[str, ...] = ()
+    # Repairs applied to build a later pass's draft whose re-verification did
+    # not pass, so the draft was not accepted. They say which span each later
+    # sentence replaced; they were not applied to `text`.
+    rejected_repairs: tuple[RepairEvent, ...] = ()
 
     def __post_init__(self) -> None:
         if not self.text.strip():
@@ -1573,6 +1579,14 @@ class _RepairResponse(BaseModel):
     repairs: list[_Repair]
 
 
+class _RewriteResponse(BaseModel):
+    """A rewrite answer's envelope; each record is validated on its own."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    repairs: list[object]
+
+
 DECOMPOSITION_PROMPT_VERSION = "verification-decomposition/3"
 CLASSIFICATION_PROMPT_VERSION = "verification-classification/7"
 REASSESSMENT_PROMPT_VERSION = "verification-reassessment/1"
@@ -2019,15 +2033,26 @@ def parse_rewrite_proposals(
     twice, carries another hash, removes the span, has no text, or leaves out
     a supported anchor. A span with no record is left as it was. A span the
     answer removes also stays in the draft: publication drops it, and can then
-    see when the next sentence refers back to it. Only an answer that is not
-    the schema raises `VerificationResponseError`.
+    see when the next sentence refers back to it. A record that is not the
+    record schema (a missing or null field, an unknown action, an extra key)
+    is unusable too, and still counts as naming its span. Only an answer that
+    is not one object holding a list of repairs raises
+    `VerificationResponseError`.
     """
-    response = _validated_response(text, _RepairResponse, subject="claim-rewrite")
-    assert isinstance(response, _RepairResponse)
+    response = _validated_response(text, _RewriteResponse, subject="claim-rewrite")
+    assert isinstance(response, _RewriteResponse)
     expected = {item.span.span_id: item for item in items}
-    returned = Counter(repair.span_id for repair in response.repairs)
+    returned: Counter[str] = Counter()
+    repairs: list[_Repair] = []
+    for raw in response.repairs:
+        if isinstance(raw, dict) and isinstance(raw.get("span_id"), str):
+            returned[raw["span_id"]] += 1
+        try:
+            repairs.append(_Repair.model_validate(raw))
+        except ValidationError:
+            continue
     proposals: list[RepairProposal] = []
-    for repair in response.repairs:
+    for repair in repairs:
         item = expected.get(repair.span_id)
         if (
             item is None
@@ -2117,6 +2142,11 @@ def _correction_rule(reason: str, *, phase: GenerationPhase) -> str:
             rule = "Each anchor must be an exact substring of its own span text."
         elif "duplicate anchor" in reason:
             rule = "Do not repeat an anchor within a span."
+        elif reason == _NO_ANCHORS:
+            rule = (
+                "Give each span that states a checkable fact at least one anchor: "
+                "an exact substring of that span naming one of its facts."
+            )
         elif "span" in reason and "result" in reason:
             rule = "Return exactly one result for every supplied span_id, and no others."
         else:
@@ -2503,6 +2533,7 @@ _OMISSION_REASONS = frozenset(
 # The provider couldn't return the answer whole, most often because it reached
 # the output reserve; its items are asked again in smaller groups.
 _INCOMPLETE_ANSWER = "verification: the answer was incomplete"
+_NO_ANCHORS = "claim-decomposition: span without anchors"
 
 # Each parsed batch yields the items it resolved, a lenient fallback for items
 # rejected only for a repairable detail, and the rejection reason of every
@@ -2546,6 +2577,14 @@ def _parse_anchor_batch(text: str, batch: Sequence[DraftSpan]) -> _BatchParse:
             else "claim-decomposition: anchor not in span"
         )
         lenient[span.span_id] = valid
+    if len(batch) > 1:
+        # A span left without anchors in an answer for several spans was most
+        # likely skipped: ask for it again, alone in the end, and keep its
+        # whole-span claim if the re-asks leave it without anchors too.
+        for span_id in [key for key, value in accepted.items() if not value]:
+            del accepted[span_id]
+            rejected[span_id] = _NO_ANCHORS
+            lenient[span_id] = []
     return accepted, lenient, rejected
 
 
@@ -3774,7 +3813,7 @@ def verify_and_repair(
     return coordinator.resolve(
         stage="verification",
         work_id=work_id,
-        prompt_version="verification/14",
+        prompt_version="verification/20",
         schema_version="verification/1",
         input_value={
             "source_id": source_id,
@@ -4293,6 +4332,7 @@ def _verify_and_repair(
             text=draft,
             pass_results=(first, second),
             repairs=(),
+            rejected_repairs=events,
             generations=(*first.generations, *repair_generations, *second.generations),
             diagnostic_codes=(
                 *first.diagnostic_codes,

@@ -57,7 +57,7 @@
 <section class="history" aria-label="Runs">
 	<div class="head">
 		<h2>Runs</h2>
-		<button type="button" class="button small" bind:this={newButton} onclick={onnew}>Start new Run</button>
+		<button title="Open the form that starts a Run" type="button" class="button small" bind:this={newButton} onclick={onnew}>Start new Run</button>
 	</div>
 	{#if error}
 		<ErrorBanner {error} title="Could not load the Runs" {onretry} />
@@ -86,7 +86,7 @@
 					{#if run.failure}<p class="failure">{run.failure.message}</p>{/if}
 					<div class="actions">
 						{#if run.run_id !== selectedRunId}
-							<button type="button" class="button small" onclick={() => onopen(run.run_id)}>Open</button>
+							<button title="Show this Run" type="button" class="button small" onclick={() => onopen(run.run_id)}>Open</button>
 						{/if}
 						{#if resumable}
 							<button

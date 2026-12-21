@@ -16,7 +16,7 @@
 			: (page.error?.message ?? 'The page could not be shown.')}
 	</p>
 	<p class="status">Error {page.status}</p>
-	<a class="button primary" href="/">Go to the Library</a>
+	<a title="Go to the Library" class="button primary" href="/">Go to the Library</a>
 </section>
 
 <style>

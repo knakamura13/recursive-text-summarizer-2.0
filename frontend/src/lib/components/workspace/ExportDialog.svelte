@@ -79,8 +79,8 @@
 	</div>
 
 	{#snippet footer()}
-		<button type="button" class="button" disabled={content === null} onclick={copy}>Copy</button>
-		<a class="button primary" href={api.exportUrl(runId, format)} download>Download {current.label}</a>
+		<button title="Copy this export to the clipboard" type="button" class="button" disabled={content === null} onclick={copy}>Copy</button>
+		<a title="Download this export as a file" class="button primary" href={api.exportUrl(runId, format)} download>Download {current.label}</a>
 	{/snippet}
 </Dialog>
 

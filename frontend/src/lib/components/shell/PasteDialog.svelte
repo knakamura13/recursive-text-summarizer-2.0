@@ -71,7 +71,7 @@
 	<form id="{id}-form" class="form" novalidate onsubmit={submit}>
 		<div class="field">
 			<label for="{id}-title">Title <span class="optional">(optional)</span></label>
-			<input
+			<input title="The title of the new Document"
 				id="{id}-title"
 				type="text"
 				maxlength="300"
@@ -83,7 +83,7 @@
 		</div>
 		<div class="field">
 			<label for="{id}-text">Text</label>
-			<textarea
+			<textarea title="The text to import as a new Document"
 				id="{id}-text"
 				rows="12"
 				bind:value={text}
@@ -103,8 +103,8 @@
 	</form>
 
 	{#snippet footer()}
-		<button type="button" class="button" disabled={busy} onclick={cancel}>Cancel</button>
-		<button type="submit" form="{id}-form" class="button primary" disabled={busy}>
+		<button title="Close without importing" type="button" class="button" disabled={busy} onclick={cancel}>Cancel</button>
+		<button title="Import this text as a new Document" type="submit" form="{id}-form" class="button primary" disabled={busy}>
 			{#if busy}<Spinner size="sm" label="" />{/if}
 			Import text
 		</button>

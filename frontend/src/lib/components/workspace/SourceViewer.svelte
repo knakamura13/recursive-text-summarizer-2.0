@@ -310,7 +310,7 @@
 			<form class="page-jump" onsubmit={onPageSubmit}>
 				<label>
 					<span class="visually-hidden">Go to page</span>
-					<input
+					<input title="The page number to go to"
 						type="number"
 						inputmode="numeric"
 						min={pages[0].page}
@@ -319,15 +319,15 @@
 						bind:value={pageInput}
 					/>
 				</label>
-				<button class="button small" type="submit">Go</button>
+				<button title="Go to this page" class="button small" type="submit">Go</button>
 			</form>
 		{/if}
 		{#if focus}
 			<div class="focus" data-testid="source-focus">
 				<span class="focus-label tone-{focus.tone}">{focus.label}</span>
-				<button type="button" class="button small ghost" onclick={() => jumpTo(focus.range.start)}>Show</button>
+				<button title="Scroll the source to this passage" type="button" class="button small ghost" onclick={() => jumpTo(focus.range.start)}>Show</button>
 				{#if onclearfocus}
-					<button type="button" class="button small ghost" onclick={onclearfocus}>Clear</button>
+					<button title="Remove the highlight from the source" type="button" class="button small ghost" onclick={onclearfocus}>Clear</button>
 				{/if}
 			</div>
 		{/if}
@@ -350,7 +350,7 @@
 		{:else if !layout && failures.has(0)}
 			<p class="note error" role="alert">
 				Could not load the text: {errorMessage(failures.get(0))}
-				<button type="button" class="button small" onclick={() => retryChunk(0)}>Try again</button>
+				<button title="Try loading the text again" type="button" class="button small" onclick={() => retryChunk(0)}>Try again</button>
 			</p>
 		{:else if !layout}
 			<p class="note">Loading text…</p>
@@ -360,7 +360,7 @@
 		<div class="flow tone-{focus?.tone ?? 'span'}" bind:this={flow}>{#each rendered as item (item.index)}{#if item.pieces}<span class="chunk" data-chunk={item.index} data-loaded=""><span class="chunk-start"></span>{#each item.pieces as piece, i (i)}{#if piece.kind === 'text'}{piece.text}{:else if piece.kind === 'mark'}<mark>{piece.text}</mark>{:else if piece.kind === 'page'}<span class="page-marker" data-page={piece.page} data-label="Page {piece.page}{piece.ocr ? ' · OCR' : ''}{piece.blank ? ' · blank' : ''}"></span>{:else}<span class="jump-anchor" data-jump-anchor=""></span>{/if}{/each}</span>{:else}<div class="placeholder" data-chunk={item.index} style:height="{item.height}px">
 						{#if item.error}
 							<span role="alert">Could not load this part of the text: {errorMessage(item.error)}</span>
-							<button type="button" class="button small" onclick={() => retryChunk(item.index)}>Try again</button>
+							<button title="Try loading this part of the text again" type="button" class="button small" onclick={() => retryChunk(item.index)}>Try again</button>
 						{:else}
 							<span class="loading">Loading…</span>
 						{/if}
@@ -383,7 +383,8 @@
 		align-items: center;
 		gap: var(--space-2) var(--space-3);
 		min-height: 3rem;
-		padding: var(--space-1) var(--space-4);
+		/* 8 px above and below keeps a button's hover fill clear of the first line of text. */
+		padding: var(--space-2) var(--space-4);
 		border-bottom: 1px solid var(--color-border);
 		font-size: 0.8125rem;
 	}
