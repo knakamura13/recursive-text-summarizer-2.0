@@ -584,6 +584,7 @@ def _terminal_result(
     failure_codes: Sequence[str],
     exhausted: bool,
     limitation_codes: Sequence[str] = (),
+    rejected_repairs: Sequence[RepairEvent] = (),
 ) -> VerificationResult:
     """Return a failure result with source passages removed from all pass snapshots."""
     redacted_passes = tuple(_redact_terminal_pass(item) for item in pass_results)
@@ -592,6 +593,7 @@ def _terminal_result(
         passes=tuple(item.assessments for item in redacted_passes),
         selections=tuple(item.selections for item in redacted_passes),
         repairs=tuple(repairs),
+        rejected_repairs=tuple(rejected_repairs),
         generations=tuple(_redact_generation(item) for item in generations),
         diagnostic_codes=tuple(diagnostic_codes),
         exhausted=exhausted,
@@ -687,6 +689,10 @@ class VerificationResult:
     warning_codes: tuple[str, ...] = ()
     limitation_codes: tuple[str, ...] = ()
     failure_codes: tuple[str, ...] = ()
+    # Repairs applied to build a later pass's draft whose re-verification did
+    # not pass, so the draft was not accepted. They say which span each later
+    # sentence replaced; they were not applied to `text`.
+    rejected_repairs: tuple[RepairEvent, ...] = ()
 
     def __post_init__(self) -> None:
         if not self.text.strip():
@@ -4299,6 +4305,7 @@ def _verify_and_repair(
             text=draft,
             pass_results=(first, second),
             repairs=(),
+            rejected_repairs=events,
             generations=(*first.generations, *repair_generations, *second.generations),
             diagnostic_codes=(
                 *first.diagnostic_codes,
