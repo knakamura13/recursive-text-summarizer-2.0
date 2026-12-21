@@ -2109,6 +2109,11 @@ def _correction_rule(reason: str, *, phase: GenerationPhase) -> str:
             rule = "Each anchor must be an exact substring of its own span text."
         elif "duplicate anchor" in reason:
             rule = "Do not repeat an anchor within a span."
+        elif reason == _NO_ANCHORS:
+            rule = (
+                "Give each span that states a checkable fact at least one anchor: "
+                "an exact substring of that span naming one of its facts."
+            )
         elif "span" in reason and "result" in reason:
             rule = "Return exactly one result for every supplied span_id, and no others."
         else:
@@ -2495,6 +2500,7 @@ _OMISSION_REASONS = frozenset(
 # The provider couldn't return the answer whole, most often because it reached
 # the output reserve; its items are asked again in smaller groups.
 _INCOMPLETE_ANSWER = "verification: the answer was incomplete"
+_NO_ANCHORS = "claim-decomposition: span without anchors"
 
 # Each parsed batch yields the items it resolved, a lenient fallback for items
 # rejected only for a repairable detail, and the rejection reason of every
@@ -2538,6 +2544,14 @@ def _parse_anchor_batch(text: str, batch: Sequence[DraftSpan]) -> _BatchParse:
             else "claim-decomposition: anchor not in span"
         )
         lenient[span.span_id] = valid
+    if len(batch) > 1:
+        # A span left without anchors in an answer for several spans was most
+        # likely skipped: ask for it again, alone in the end, and keep its
+        # whole-span claim if the re-asks leave it without anchors too.
+        for span_id in [key for key, value in accepted.items() if not value]:
+            del accepted[span_id]
+            rejected[span_id] = _NO_ANCHORS
+            lenient[span_id] = []
     return accepted, lenient, rejected
 
 
