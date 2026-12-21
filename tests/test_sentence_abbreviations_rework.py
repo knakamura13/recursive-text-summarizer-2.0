@@ -180,6 +180,18 @@ def test_draft_splits_at_real_sentence_ends(text):
     assert "".join(span.text for span in spans) == text
 
 
+@pytest.mark.parametrize(
+    "text",
+    [
+        'They wrote "Stop.\nGo now." on the gate.',
+        "They wrote \u201cStop.\nGo now.\u201d on the gate.",
+        '"Stop."\nshe said to the crew.',
+    ],
+)
+def test_a_line_break_in_or_after_a_quotation_keeps_the_sentence_whole(text):
+    assert [span.text for span in split_draft_spans(text, pass_index=1)] == [text]
+
+
 def test_verification_cache_key_is_raised_for_240():
     import inspect
 

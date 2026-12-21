@@ -743,18 +743,25 @@ def _quotations(text: str) -> list[tuple[int, int]]:
 _DRAFT_ABBREVIATIONS = frozenset({"al", "dr", "mr", "mrs", "ms", "prof"})
 _DRAFT_TOKENIZER = PunktSentenceTokenizer()
 _DRAFT_TOKENIZER._params.abbrev_types.update(_DRAFT_ABBREVIATIONS)
-# A line break after sentence-final punctuation always ends a draft span, so an
-# abbreviation never joins a paragraph or list line to the next.
-_DRAFT_LINE_END = re.compile(r"[.!?][\"')\]\u201d\u2019]*[ \t]*\n\s*(?=\S)")
+# A line break after sentence-final punctuation ends a draft span, so an
+# abbreviation never joins a paragraph or list line to the next. The break is
+# kept inside a quotation, and before a lowercase word after a closing quote,
+# by the same rule `_sentence_bounds` joins Punkt's breaks with.
+_DRAFT_LINE_END = re.compile(r"([.!?][\"')\]\u201d\u2019]*)[ \t]*\n\s*(?=\S)")
 
 
 def _draft_sentence_bounds(text: str) -> list[tuple[int, int]]:
+    quotations = _quotations(text)
+    closes = {close for _, close in quotations}
     bounds: list[tuple[int, int]] = []
     for start, end in _sentence_bounds(text, _DRAFT_TOKENIZER):
         for match in _DRAFT_LINE_END.finditer(text, start, end):
-            if match.end() < end:
-                bounds.append((start, match.end()))
-                start = match.end()
+            cut = match.end()
+            inside = any(open_ < cut <= close for open_, close in quotations)
+            continues = match.end(1) - 1 in closes and text[cut].islower()
+            if cut < end and not inside and not continues:
+                bounds.append((start, cut))
+                start = cut
         bounds.append((start, end))
     return bounds
 
