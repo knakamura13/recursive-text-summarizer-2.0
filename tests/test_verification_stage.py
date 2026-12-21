@@ -206,6 +206,74 @@ def test_a_fully_quoted_sentence_clears_the_overlap_floor(sentence: str, quote: 
     assert evidence_overlap_too_low(sentence, [quote]) is False
 
 
+SPELLED_SYMBOLS = "The model estimates alpha-hat and beta-hat-1 from the harbour data."
+
+
+@pytest.mark.parametrize(
+    "quote",
+    [
+        # A PDF text layer puts the modifier circumflex after the letter.
+        "The model estimates \u03b1\u02c6 and \u03b2\u02c61 from the harbour data.",
+        # A verifier may write the combining circumflex instead.
+        "The model estimates \u03b1\u0302 and \u03b2\u03021 from the harbour data.",
+        "The model estimates \u0391\u02c6 and \u0392\u02c61 from the harbour data.",
+    ],
+)
+def test_a_spelled_out_symbol_matches_its_glyph_in_the_quote(quote: str) -> None:
+    assert evidence_overlap_too_low(SPELLED_SYMBOLS, [quote]) is False
+    assert unstated_text(SPELLED_SYMBOLS, [quote]) is None
+
+
+def test_a_spelled_out_symbol_does_not_match_a_different_glyph() -> None:
+    sentence = "The model estimates beta-hat-1 from the harbour data."
+    quote = "The model estimates \u03c3 from the harbour data."
+
+    assert evidence_overlap_too_low(sentence, [quote]) is True
+    assert unstated_text(sentence, [quote]) == "beta-hat-1"
+
+
+def test_a_greek_word_is_not_read_as_letter_names() -> None:
+    # Only a one-letter Greek word is a symbol. A longer word stays whole, so
+    # a quote that names its letters does not state it.
+    assert unstated_text(
+        "\u03a4\u03bf \u03bb\u03b9\u03bc\u03ac\u03bd\u03b9 \u03ac\u03bd\u03bf\u03b9\u03be\u03b5.",
+        ["lambda iota mu alpha nu iota alpha nu omicron xi epsilon"],
+    ) == "\u03a4\u03bf \u03bb\u03b9\u03bc\u03ac\u03bd\u03b9 \u03ac\u03bd\u03bf\u03b9\u03be\u03b5"
+
+
+def test_the_floor_keeps_a_sentence_that_spells_out_a_quoted_symbol() -> None:
+    source = "The model estimates \u03b1\u02c6 and \u03b2\u02c61 from the harbour data."
+    provider = Provider(
+        [
+            '{"spans":[{"span_id":"V01S000001","anchors":[]}]}',
+            json.dumps(
+                {
+                    "findings": [
+                        {
+                            "claim_id": "V01C000001",
+                            "verdict": "supported",
+                            "evidence": [{"segment_id": "S000001", "exact_quote": source}],
+                        }
+                    ]
+                },
+                ensure_ascii=False,
+            ),
+        ]
+    )
+
+    result = verify_draft_once(
+        SPELLED_SYMBOLS,
+        source_id="a" * 64,
+        source_index=build_source_lexical_index(provenance_ids=("S000001",), source={"S000001": source}),
+        runtime=runtime(provider),
+        config=VerificationConfig(enabled=True),
+        pass_index=1,
+    )
+
+    assert [assessment.verdict for assessment in result.assessments] == [ClaimVerdict.SUPPORTED]
+    assert "evidence_overlap_below_floor" not in result.diagnostic_codes
+
+
 @pytest.mark.parametrize(
     ("sentence", "quote"),
     [
