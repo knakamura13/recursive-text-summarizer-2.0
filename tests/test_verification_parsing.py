@@ -455,9 +455,146 @@ def test_folding_does_not_accept_a_changed_word_half_a_ligature_or_a_superscript
         _one_claim_findings([quote], _HYPHENATED_PDF_PASSAGE)
 
 
+# A PDF text layer writes a hat as a spacing circumflex before or after its
+# letter, and a lunate epsilon.
+_MATH_PASSAGE = "We set \u02c6\u03b1 = \u03b2\u02c60 + \u03f5, so \u03c32\nX + y\u02c6 is small and \u02c6y rises."
+
+
+@pytest.mark.parametrize(
+    ("quote", "recorded"),
+    (
+        ("We set \u03b1\u0302 = \u03b2\u02c60", "We set \u02c6\u03b1 = \u03b2\u02c60"),
+        ("\u03b1\u0302 = \u03b2\u03020 + \u03b5,", "\u02c6\u03b1 = \u03b2\u02c60 + \u03f5,"),
+        ("\u03c32 X + \u0177 is", "\u03c32\nX + y\u02c6 is"),
+        ("and \u0177 rises.", "and \u02c6y rises."),
+        ("so \u03c32 X", "so \u03c32\nX"),
+    ),
+)
+def test_a_quote_writing_math_in_another_unicode_form_is_recorded_as_the_source_text(
+    quote, recorded
+) -> None:
+    findings = _one_claim_findings([quote], _MATH_PASSAGE)
+
+    assert findings[0].verdict is ClaimVerdict.SUPPORTED
+    assert findings[0].exact_quotes == (recorded,)
+
+
+@pytest.mark.parametrize(
+    "quote",
+    (
+        # A letter without its hat, or a hat on another letter.
+        "We set \u03b1 = \u03b2\u02c60",
+        "We set \u03b1\u0302 = \u03b20",
+        "We set \u03b1\u0302 = \u03b2\u02c61",
+        "\u03b2\u02c60 + \u03b6,",
+        "is small and y rises.",
+        # Closing a line break up needs a digit beside it.
+        "so \u03c32X+",
+        "\u03c3 2X",
+        # A space the source does not have.
+        "\u03b2\u02c6 0",
+    ),
+)
+def test_math_forms_do_not_accept_another_letter_a_missing_hat_or_a_new_space(quote) -> None:
+    with pytest.raises(VerificationResponseError, match="quote not in evidence"):
+        _one_claim_findings([quote], _MATH_PASSAGE)
+
+
 def test_two_quotes_of_the_same_source_text_count_once() -> None:
     findings = _one_claim_findings(
         ['it didn\'t bend.', "it didn\u2019t\n\nbend."], _PASSAGE
     )
 
     assert findings[0].exact_quotes == ("it didn\u2019t\n\nbend.",)
+
+
+@pytest.mark.parametrize(
+    ("quote", "passage"),
+    (
+        ("Sales rose to 1245 stores.", "Sales rose to 12\n45 stores."),
+        ("rate was 3.5 percent", "the rate was 3.\n5 percent"),
+        ("total 1245", "total 12\n--- Page 3 ---\n45"),
+        ("total 1245", "total 12 45"),
+    ),
+)
+def test_a_line_break_between_numbers_is_not_closed_into_a_new_number(quote, passage) -> None:
+    with pytest.raises(VerificationResponseError, match="quote not in evidence"):
+        _one_claim_findings([quote], passage)
+
+
+@pytest.mark.parametrize(
+    ("quote", "passage"),
+    (
+        (
+            "Revenue did not grow in 2020.",
+            "Revenue did not grow in\n--- Page 3 ---\n2019 but it did grow in\n2020.",
+        ),
+        (
+            "The fee is waived for members.",
+            "The fee is\n--- Page 9 ---\nnot charged to anyone under 18\nwaived for members.",
+        ),
+    ),
+)
+def test_a_line_after_a_page_marker_is_never_left_out_of_a_quote(quote, passage) -> None:
+    with pytest.raises(VerificationResponseError, match="quote not in evidence"):
+        _one_claim_findings([quote], passage)
+
+
+@pytest.mark.parametrize(
+    ("quote", "passage"),
+    (
+        # A plain space next to a digit is not a line break and stays.
+        ("the variance σ2X grows", "the variance σ2 X grows"),
+        # A hat after a letter belongs to that letter, not to the next one.
+        ("xβ̂ = 1", "xˆβ = 1"),
+    ),
+)
+def test_math_forms_do_not_close_a_space_or_move_a_hat_off_its_letter(quote, passage) -> None:
+    with pytest.raises(VerificationResponseError, match="quote not in evidence"):
+        _one_claim_findings([quote], passage)
+
+
+@pytest.mark.parametrize(
+    ("quote", "passage"),
+    (
+        # A letter without its hat at the end of a quote.
+        ("x = \u03b1", "x = \u02c6\u03b1 and"),
+        ("is \u03b1", "is \u02c6\u03b1"),
+        ("the \u03b1", "the \u02c6\u03b1"),
+        # A line break is never closed into a new token.
+        ("rose by 5m", "rose by 5\nm. Smith"),
+        ("in 2019a", "in 2019\na study"),
+        ("Table 3b", "Table 3\nb shows"),
+        ("costs 10x", "costs 10\nx"),
+    ),
+)
+def test_a_dropped_hat_or_a_closed_line_break_is_not_in_evidence(quote, passage) -> None:
+    with pytest.raises(VerificationResponseError, match="quote not in evidence"):
+        _one_claim_findings([quote], passage)
+
+
+@pytest.mark.parametrize(
+    ("quote", "passage"),
+    (
+        ("so y", "so y\u02c6 = 1"),
+        ("the \u03b8", "the \u03b8\u02c6 is"),
+        ("\u03b8", "\u03b8\u02c6"),
+        ("y and z", "y\u02c6 and z"),
+        ("\u02c6", "so y\u02c6 = 1"),
+    ),
+)
+def test_a_letter_without_its_hat_or_a_bare_hat_is_not_in_evidence(quote, passage) -> None:
+    with pytest.raises(VerificationResponseError, match="quote not in evidence"):
+        _one_claim_findings([quote], passage)
+
+
+def test_verification_cache_key_is_raised_for_quote_forms():
+    # Whole verification results are cached by this key. Results cached before
+    # the quote forms from #241 must not be reused.
+    import inspect
+    import re
+
+    import summarizer.verification as verification_module
+
+    versions = re.findall(r'prompt_version="verification/(\d+)"', inspect.getsource(verification_module))
+    assert versions and min(int(v) for v in versions) >= 19
