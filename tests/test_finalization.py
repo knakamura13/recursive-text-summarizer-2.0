@@ -2215,6 +2215,28 @@ def test_an_unverified_draft_the_trim_cannot_shorten_is_published_long(tmp_path)
     assert result.text == " ".join(_STORY)
 
 
+class _CollapsingTrimmer(_ScriptedVerifier):
+    """Answers every light-trim request with a single word."""
+
+    def generate(self, request):
+        if not request.operation_id.startswith("compression:"):
+            return super().generate(request)
+        self.requests.append(request)
+        return GenerationResult(json.dumps({"text": "Harbor."}), "fake", request.model)
+
+
+def test_an_unverified_draft_is_not_trimmed_under_the_band_floor(tmp_path) -> None:
+    target = len(" ".join(_STORY[:3]).split())
+
+    result, provider, _ = _finalize_long_editorial(
+        tmp_path, editorial=" ".join(_STORY), target_words=target,
+        verified=False, provider_class=_CollapsingTrimmer,
+    )
+
+    assert _trim_requests(provider)
+    assert result.text == " ".join(_STORY)
+
+
 def test_an_unverified_draft_inside_the_band_sends_no_trim_request(tmp_path) -> None:
     editorial = " ".join(_STORY[:3])
 

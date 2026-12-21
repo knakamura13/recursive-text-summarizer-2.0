@@ -2158,8 +2158,8 @@ def _trim_prose(
 
     This is the pre-editorial compression loop (`compress_to_target`) run on the
     prose itself: light passes repeat until the prose is within the band. A
-    pass that does not shorten it, or loses a number, is discarded so a fact is
-    never dropped to reach the band, and the loop is retried until
+    pass that does not shorten it, loses a number, or ends under the band's
+    floor is discarded so a fact is never dropped to reach the band, and the loop is retried until
     `SECTION_TRIM_REJECTED_PASS_LIMIT` passes in a row are discarded.
     Returns the shorter text, or None when the prose is in or below the band or
     could not be shortened, with every request's result. `work_prefix` keeps
@@ -2186,6 +2186,7 @@ def _trim_prose(
         work_prefix=work_prefix,
         rejected_pass_limit=SECTION_TRIM_REJECTED_PASS_LIMIT,
         owned_ids=owned_ids,
+        keep_floor=True,
     )
     if compressed.passes == 0:
         return None, compressed.generations
