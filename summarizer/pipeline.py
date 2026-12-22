@@ -615,6 +615,9 @@ def _run_pipeline(
     strategy_name = (
         "hierarchical" if section_tree is not None else report.strategy
     )
+    # Each leaf and merge summarizes at the run's own ratio, so the root
+    # arrives near the target instead of at a length the model picked.
+    summary_ratio = min(1.0, config.target_words / max(1, len(document.text.split())))
     if strategy_name == "direct":
         observer.emit(StageEvent(StageName.SEGMENTING, "skipped"))
         segment = whole_document_segment(document, counter)
@@ -629,6 +632,7 @@ def _run_pipeline(
             max_output_tokens=strategy.max_output_tokens,
             coordinator=coordinator,
             observer=observer,
+            summary_ratio=summary_ratio,
         )
         root = TreeNode(
             node_id=DIRECT_NODE_ID,
@@ -717,6 +721,7 @@ def _run_pipeline(
             coordinator=coordinator,
             observer=observer,
             section_headings=leaf_headings or None,
+            summary_ratio=summary_ratio,
         )
         observer.emit(
             StageEvent(
@@ -745,6 +750,7 @@ def _run_pipeline(
             coordinator=coordinator,
             provider_schema_reserve=_provider_schema_reserve(app),
             observer=observer,
+            summary_ratio=summary_ratio,
         )
         if section_tree is None:
             root, nodes, _ = build_hierarchy(

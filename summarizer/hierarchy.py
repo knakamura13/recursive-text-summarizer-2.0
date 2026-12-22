@@ -19,7 +19,12 @@ from summarizer.grounding import (
     GroundingSelection,
     select_source_passages,
 )
-from summarizer.leaf import combine_split_nodes, derive_provenance, validate_provenance
+from summarizer.leaf import (
+    combine_split_nodes,
+    derive_provenance,
+    summary_word_goal,
+    validate_provenance,
+)
 from summarizer.merge import (
     MERGE_PROMPT_VERSION,
     build_merge_request,
@@ -362,7 +367,9 @@ class _Reducer:
         provider_schema_reserve: int,
         runtime: RuntimeObserver,
         section_headings: bool = False,
+        summary_ratio: float | None = None,
     ) -> None:
+        self.summary_ratio = summary_ratio
         self.calls = _CountingProvider(provider)
         self.counter = counter
         self.source_id = source_id
@@ -523,6 +530,7 @@ class _Reducer:
                                 child_headings=[headings[index] for index in indices],
                                 section_headings=self.section_headings,
                                 section_id=section_id,
+                                summary_ratio=self.summary_ratio,
                             )
                         )
                 except BudgetError:
@@ -671,6 +679,7 @@ def build_hierarchy(
     coordinator: CacheCoordinator | None = None,
     provider_schema_reserve: int = 0,
     observer: RuntimeObserver | None = None,
+    summary_ratio: float | None = None,
 ) -> tuple[TreeNode, tuple[TreeNode, ...], HierarchyReport]:
     """Reduce ordered leaves to a single root through as many levels as needed.
 
@@ -716,6 +725,7 @@ def build_hierarchy(
         coordinator=coordinator,
         provider_schema_reserve=provider_schema_reserve,
         runtime=get_observer(observer),
+        summary_ratio=summary_ratio,
     )
     current = _prepare_leaf_nodes(leaves, covered, attributable)
     reducer.all_nodes.extend(current)
@@ -774,6 +784,7 @@ def build_section_hierarchy(
     coordinator: CacheCoordinator | None = None,
     provider_schema_reserve: int = 0,
     observer: RuntimeObserver | None = None,
+    summary_ratio: float | None = None,
 ) -> SectionHierarchy:
     """Reduce leaves bottom-up through the section tree; no merge crosses a section.
 
@@ -815,6 +826,7 @@ def build_section_hierarchy(
         coordinator=coordinator,
         provider_schema_reserve=provider_schema_reserve,
         runtime=get_observer(observer),
+        summary_ratio=summary_ratio,
         section_headings=True,
     )
     leaf_nodes = _prepare_leaf_nodes(leaves, covered, attributable, leaf_sections)
@@ -919,6 +931,7 @@ def _prepare_merge(
     child_headings: Sequence[str | None] | None = None,
     section_headings: bool = False,
     section_id: str | None = None,
+    summary_ratio: float | None = None,
 ) -> _PreparedMerge:
     # A union in document order: deduplicated, first occurrence wins. Three
     # documents call this a union, and a caller supplying overlapping coverage
@@ -940,6 +953,18 @@ def _prepare_merge(
         )
     legal = {identifier: attributable[identifier] for identifier in covered}
 
+    def summary_words(positions: Sequence[int]) -> int | None:
+        segments = {
+            identifier
+            for position in positions
+            for identifier in members[position].covered_segments
+        }
+        return summary_word_goal(
+            sum(len(legal[identifier].split()) for identifier in segments),
+            summary_ratio,
+            budget.output_allowance_tokens,
+        )
+
     def selection_cost(passages: tuple[SourcePassage, ...]) -> int:
         if adaptive_grounding:
             candidate = replace(
@@ -953,6 +978,7 @@ def _prepare_merge(
                     max_output_tokens=budget.output_allowance_tokens,
                     child_headings=child_headings,
                     section_headings=section_headings,
+                    summary_words=summary_words(range(len(members))),
                 ),
                 audit_work_id=node_id,
             )
@@ -1006,6 +1032,7 @@ def _prepare_merge(
                 else [child_headings[position] for position in positions]
             ),
             section_headings=section_headings,
+            summary_words=summary_words(positions),
         )
         return replace(request, audit_work_id=node_id)
 

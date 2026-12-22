@@ -141,10 +141,14 @@ def measure_overhead(
     a provider's tokenizer sees; an indented form would overstate it by about
     two thirds. Approximating downward is why a safety margin exists.
     """
+    # The probe states a length goal, as every pipeline request does. Its goal
+    # is one digit, and the safety margin absorbs the few a real one adds.
     # The probe uses a region framing, which is the longer of the two by three
     # tokens, so the measurement covers a whole-document request as well.
     probe = _overhead_probe_segment(with_overlap=with_overlap)
-    request = build_leaf_request(probe, model="probe", timeout_seconds=1)
+    request = build_leaf_request(
+        probe, model="probe", timeout_seconds=1, summary_ratio=1.0
+    )
 
     # The schema a real request carries also enumerates verbatim quote
     # candidates, which this probe is too small to produce. Their compact,

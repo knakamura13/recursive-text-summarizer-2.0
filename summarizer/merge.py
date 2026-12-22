@@ -9,6 +9,7 @@ from pydantic import ValidationError
 from summarizer.budget import OverheadMeasurement
 from summarizer.grounding import SourcePassage, serialize_source_passage
 from summarizer.leaf import (
+    PROBE_SUMMARY_WORDS,
     LeafSummaryError,
     _describe,
     _extract_json_object,
@@ -16,6 +17,7 @@ from summarizer.leaf import (
     bound_heading,
     derive_provenance,
     require_prose_without_segment_ids,
+    summary_length_rule,
     validate_provenance,
 )
 from summarizer.providers.base import GenerationRequest
@@ -33,7 +35,7 @@ from summarizer.tokenization import TokenCounter
 
 # A distinct cache-key input from the leaf prompt. Bump it whenever a change
 # could alter a model's output for identical children.
-MERGE_PROMPT_VERSION = "merge-prompt/8"
+MERGE_PROMPT_VERSION = "merge-prompt/9"
 
 # A merge answer is a structured record, so without a stated length a model
 # copies its children into it nearly whole, and children that together exceed
@@ -66,7 +68,7 @@ not write commentary before or after it.
 Follow these rules:
 
 - Write a nonempty summary of the combined material.
-- Combine the generated child summaries. Use the supplied authoritative source \
+{summary_length_rule}- Combine the generated child summaries. Use the supplied authoritative source \
 passages to validate the material they cover, and correct a misleading \
 generated summary when the original source differs. A source passage may be \
 omitted only because the grounding budget did not select it; omission alone is \
@@ -140,10 +142,12 @@ def merge_instructions(
     end: str,
     section_headings: bool = False,
     max_words: int | None = None,
+    summary_words: int | None = None,
 ) -> str:
     """Render the merge instructions, with the heading note in section mode.
 
-    `max_words` adds the answer's length limit. Without it the merge is
+    `summary_words` states the length of the summary field. `max_words` adds
+    the whole answer's length limit. Without it the merge is
     unbounded, which only a request with no output limit can afford.
     """
     text = _MERGE_INSTRUCTIONS.format(
@@ -152,6 +156,7 @@ def merge_instructions(
         end=end,
         max_quotations=MAX_QUOTATIONS_PER_NODE,
         max_quote_chars=MAX_QUOTE_CHARS,
+        summary_length_rule=summary_length_rule(summary_words),
         length_rule=(
             "" if max_words is None else _LENGTH_RULE.format(max_words=max_words)
         ),
@@ -216,6 +221,7 @@ def measure_merge_overhead(
         end=_fence("0" * 64, level, "END"),
         section_headings=section_headings,
         max_words=_PROBE_ANSWER_WORDS,
+        summary_words=PROBE_SUMMARY_WORDS,
     )
     outer = counter.count(
         "\n".join(
@@ -296,6 +302,7 @@ def build_merge_request(
     max_output_tokens: int | None = None,
     child_headings: Sequence[str | None] | None = None,
     section_headings: bool = False,
+    summary_words: int | None = None,
 ) -> GenerationRequest:
     if not children:
         raise ValueError("a merge requires at least one child")
@@ -377,6 +384,7 @@ def build_merge_request(
                 if max_output_tokens is None
                 else merge_answer_word_limit(max_output_tokens)
             ),
+            summary_words=summary_words,
         ),
         input_text="{}\n{}\n{}\n{}\n{}\n{}\n{}".format(
             begin,

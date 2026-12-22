@@ -180,7 +180,7 @@ def test_ollama_merge_uses_request_budget_not_leaf_capacity() -> None:
     # The longer merge instructions need a slightly wider window. The request
     # must still exceed leaf capacity and stay inside the request budget.
     strategy = StrategyConfig(
-        strategy="hierarchical", context_window=10_500, max_output_tokens=1_024
+        strategy="hierarchical", context_window=11_000, max_output_tokens=1_024
     )
     provider = GroundedPipelineProvider()
 

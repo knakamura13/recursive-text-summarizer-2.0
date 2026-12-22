@@ -274,7 +274,7 @@ def test_dry_run_output_for_existing_providers_is_unchanged(
     assert out.out.splitlines() == [
         "Strategy: direct",
         "Context window: 10000 tokens",
-        "Usable input capacity: 315 tokens",
+        "Usable input capacity: 200 tokens",
     ]
     assert out.err == ""
 
