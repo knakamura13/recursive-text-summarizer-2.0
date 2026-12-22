@@ -173,6 +173,7 @@ RETRIEVAL_METHODS = frozenset(
         "lexical-overlap/1",
         "lexical-overlap-required/3",
         "lexical-overlap-required/4",
+        "lexical-overlap-required/5",
         "lexical-overlap/1-escalation",
         "lexical-overlap/1-escalated",
     }
@@ -1196,10 +1197,12 @@ _WARD_OR_DISTRICT = re.compile(
     r"\b(?:Ward|District)\s+\d+\b",
     flags=re.IGNORECASE,
 )
+# A number with points inside it ("7.4.2", "18.46") counts whole. Split at its
+# points, a section number is only single digits, which name no passage.
 _SIGNIFICANT_NUMBER = re.compile(
-    r"\b\d{2,}\b|\b\d{1,3}(?:,\d{3})+\b"
+    r"\b\d+(?:\.\d+)+\b|\b\d{1,3}(?:,\d{3})+\b|\b\d{2,}\b"
 )
-_EVIDENCE_RETRIEVAL_METHOD = "lexical-overlap-required/4"
+_EVIDENCE_RETRIEVAL_METHOD = "lexical-overlap-required/5"
 
 
 def _claim_literal_tokens(claim: Claim) -> tuple[tuple[str, ...], tuple[str, ...], tuple[str, ...]]:
@@ -4009,7 +4012,7 @@ def verify_and_repair(
     return coordinator.resolve(
         stage="verification",
         work_id=work_id,
-        prompt_version="verification/27",
+        prompt_version="verification/28",
         schema_version="verification/1",
         input_value={
             "source_id": source_id,
