@@ -1419,6 +1419,8 @@ def test_a_restored_source_sentence_does_not_hide_an_unfinished_ending(tmp_path)
         "verification/23",
         # An overlap floor that failed a run of three unstated words (#160).
         "verification/25",
+        # Evidence that split a number at its points, so "7.4.2" named no passage.
+        "verification/26",
     ],
 )
 def test_verification_results_cached_by_older_code_are_not_reused(
