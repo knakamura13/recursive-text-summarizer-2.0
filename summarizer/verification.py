@@ -3096,8 +3096,13 @@ def verify_draft_once(
     pass_index: int,
     terminalize_errors: bool = False,
     progress: VerificationProgress | None = None,
+    supported_texts: frozenset[str] = frozenset(),
 ) -> VerificationPassResult:
     """Run one bounded decomposition and classification pass over a draft.
+
+    A sentence whose text is in `supported_texts` is not asked about. It is
+    returned as a span without claims, and `carry_forward_supported_spans`
+    gives it the claims of the pass that supported it.
 
     `progress` receives one claim item event pair per assessed claim and is
     polled for Stop before every model call.
@@ -3127,7 +3132,7 @@ def verify_draft_once(
 
     try:
         decomposition_batches = pack_work_items(
-            spans,
+            tuple(span for span in spans if span.text.strip() not in supported_texts),
             render_request=render_decomposition,
             measure_request=measure_decomposition,
             measure_answer=measure_decomposition_answer,
@@ -3836,110 +3841,62 @@ def verify_draft_once(
     )
 
 
-CARRIED_FORWARD_CODE = "supported_sentence_kept_from_earlier_pass"
-
-
-def _found_contradiction(assessment: ClaimAssessment) -> bool:
-    """True when any finding behind `assessment` contradicted its claim.
-
-    The reduced verdict can hide one: a contradiction beside a supported
-    finding, or found while evidence was left out, reduces to insufficient
-    support.
-    """
-    reassessed = (
-        assessment.reassessment.original_findings if assessment.reassessment is not None else ()
-    )
-    return any(
-        ClaimVerdict.CONTRADICTED in {finding.verdict, finding.downgraded_from}
-        for finding in (*assessment.findings, *reassessed)
-    )
+def _supported_sentences(result: VerificationPassResult) -> dict[str, str]:
+    """Text to span id for each sentence with every claim supported in `result`."""
+    if result.failed:
+        return {}
+    publishable = {ClaimVerdict.SUPPORTED, ClaimVerdict.NOT_MEANINGFULLY_VERIFIABLE}
+    verdicts = {item.claim_id: item.verdict for item in result.assessments}
+    by_span: dict[str, list[ClaimVerdict | None]] = {}
+    for claim in result.claims:
+        by_span.setdefault(claim.span_id, []).append(verdicts.get(claim.claim_id))
+    supported: dict[str, str] = {}
+    for span in result.spans:
+        found = by_span.get(span.span_id, [])
+        if ClaimVerdict.SUPPORTED in found and publishable.issuperset(found):
+            supported.setdefault(span.text.strip(), span.span_id)
+    return supported
 
 
 def carry_forward_supported_spans(
     previous: VerificationPassResult, current: VerificationPassResult
 ) -> VerificationPassResult:
-    """Keep an unchanged sentence's earlier support when a re-check only finds it insufficient.
+    """Give each sentence that `current` did not ask about its claims from `previous`.
 
-    After a repair or rewrite the whole draft is verified again, and a
-    sentence that did not change gets a second, independently sampled answer.
-    When every claim of that sentence was supported in `previous` (and its
-    quotes cleared the overlap floor there) and `current` finds a claim only
-    insufficiently supported, the earlier claims and assessments stand,
-    renumbered into `current`'s pass. A contradiction found on the re-check
-    still counts, even one a reduction hid behind an insufficient verdict
-    (#219).
+    A repair or rewrite changes a few sentences. The others were already
+    checked against the same source, so only sentences that changed, or that
+    `previous` did not fully support, are asked about again. The earlier
+    claims and assessments are renumbered into `current`'s pass.
     """
-    if previous.failed or current.failed or not previous.assessments:
-        return current
-    publishable = {ClaimVerdict.SUPPORTED, ClaimVerdict.NOT_MEANINGFULLY_VERIFIABLE}
-
-    def by_span(result: VerificationPassResult) -> dict[str, list[ClaimAssessment]]:
-        assessments = {item.claim_id: item for item in result.assessments}
-        grouped: dict[str, list[ClaimAssessment]] = {}
-        for claim in result.claims:
-            assessment = assessments.get(claim.claim_id)
-            if assessment is not None:
-                grouped.setdefault(claim.span_id, []).append(assessment)
-        return grouped
-
-    earlier = by_span(previous)
-    supported_text: dict[str, str] = {}
-    for span in previous.spans:
-        span_assessments = earlier.get(span.span_id, [])
-        claim_count = sum(1 for claim in previous.claims if claim.span_id == span.span_id)
-        if (
-            span_assessments
-            and len(span_assessments) == claim_count
-            and all(item.verdict in publishable for item in span_assessments)
-            and any(item.verdict is ClaimVerdict.SUPPORTED for item in span_assessments)
-        ):
-            supported_text.setdefault(span.text.strip(), span.span_id)
-    later = by_span(current)
-    claim_spans = {claim.claim_id: claim.span_id for claim in current.claims}
-    unresolved_spans = {
-        claim_spans.get(item.item_id, item.item_id) for item in current.unresolved
+    supported = _supported_sentences(previous)
+    asked = {claim.span_id for claim in current.claims}
+    asked.update(item.item_id for item in current.unresolved)
+    carried = {
+        span.span_id: supported[span.text.strip()]
+        for span in current.spans
+        if span.span_id not in asked and span.text.strip() in supported
     }
-    replace_spans: dict[str, str] = {}
-    for span in current.spans:
-        span_assessments = later.get(span.span_id, [])
-        verdicts = {item.verdict for item in span_assessments}
-        earlier_id = supported_text.get(span.text.strip())
-        if (
-            earlier_id is not None
-            and span.span_id not in unresolved_spans
-            and ClaimVerdict.INSUFFICIENTLY_SUPPORTED in verdicts
-            and ClaimVerdict.CONTRADICTED not in verdicts
-            and not any(_found_contradiction(item) for item in span_assessments)
-        ):
-            replace_spans[span.span_id] = earlier_id
-    if not replace_spans:
+    if current.failed or not carried:
         return current
 
     prefix = _pass_prefix(int(current.spans[0].span_id[1:3]))
     pass_index = int(prefix[1:])
-    used = [int(claim.claim_id[4:]) for claim in current.claims]
-    next_number = max(used, default=0) + 1
+    next_number = max((int(claim.claim_id[4:]) for claim in current.claims), default=0) + 1
     earlier_assessments = {item.claim_id: item for item in previous.assessments}
     earlier_bundles = {item.selection.claim_id: item for item in previous.bundles}
-    dropped_ids = {
-        claim.claim_id for claim in current.claims if claim.span_id in replace_spans
-    }
     claims: list[Claim] = []
-    assessments = [item for item in current.assessments if item.claim_id not in dropped_ids]
-    bundles = [item for item in current.bundles if item.selection.claim_id not in dropped_ids]
-    carried_spans: set[str] = set()
-    for claim in current.claims:
-        if claim.claim_id not in dropped_ids:
-            claims.append(claim)
+    assessments = list(current.assessments)
+    bundles = list(current.bundles)
+    for span in current.spans:
+        if span.span_id not in carried:
+            claims.extend(claim for claim in current.claims if claim.span_id == span.span_id)
             continue
-        if claim.span_id in carried_spans:
-            continue
-        carried_spans.add(claim.span_id)
-        earlier_id = replace_spans[claim.span_id]
-        for old in (item for item in previous.claims if item.span_id == earlier_id):
+        for old in previous.claims:
+            if old.span_id != carried[span.span_id]:
+                continue
             new_id = f"{prefix}C{next_number:06d}"
             next_number += 1
-            claims.append(replace(old, claim_id=new_id, span_id=claim.span_id))
+            claims.append(replace(old, claim_id=new_id, span_id=span.span_id))
             assessment = earlier_assessments[old.claim_id]
             reassessment = assessment.reassessment
             assessments.append(
@@ -3977,7 +3934,6 @@ def carry_forward_supported_spans(
         assessments=tuple(assessments),
         selections=tuple(bundle.selection for bundle in bundles),
         bundles=tuple(bundles),
-        diagnostic_codes=tuple(dict.fromkeys((*current.diagnostic_codes, CARRIED_FORWARD_CODE))),
     )
 
 
@@ -4012,7 +3968,7 @@ def verify_and_repair(
     return coordinator.resolve(
         stage="verification",
         work_id=work_id,
-        prompt_version="verification/28",
+        prompt_version="verification/29",
         schema_version="verification/1",
         input_value={
             "source_id": source_id,
@@ -4451,6 +4407,7 @@ def _verify_and_repair(
         pass_index=_pass_index + 1,
         terminalize_errors=True,
         progress=progress,
+        supported_texts=frozenset(_supported_sentences(first)),
     )
     second = carry_forward_supported_spans(first, second)
     if second.failed:

@@ -974,30 +974,80 @@ def _survey_pass(pass_index: int, verdicts: tuple[str, str]) -> object:
     )
 
 
-@pytest.mark.parametrize(
-    ("recheck", "kept"),
-    [
-        (("insufficiently_supported", "supported"), True),
-        (("insufficiently_supported", "insufficiently_supported"), True),
-        (("insufficiently_supported", "contradicted"), False),
-    ],
-)
-def test_an_unchanged_sentence_keeps_earlier_support_unless_the_recheck_finds_a_contradiction(
-    recheck: tuple[str, str], kept: bool
-) -> None:
+def test_a_supported_unchanged_sentence_is_not_asked_about_and_keeps_its_claims() -> None:
     first = _survey_pass(1, ("supported", "supported"))
-    second = _survey_pass(2, recheck)
+    draft = "The survey ended in May. It covered 12 lakes."
+    provider = Provider(
+        [
+            '{"spans":[{"span_id":"V02S000002","anchors":["12 lakes"]}]}',
+            '{"findings":['
+            + ",".join(
+                f'{{"claim_id":"V02C00000{number}","verdict":"supported","evidence":'
+                '[{"segment_id":"S000001","exact_quote":"The survey covered 12 lakes."}]}'
+                for number in (1, 2)
+            )
+            + "]}",
+        ]
+    )
+    second = verify_draft_once(
+        draft,
+        source_id="a" * 64,
+        source_index=build_source_lexical_index(
+            provenance_ids=("S000001",),
+            source={"S000001": "The survey ended in May. The survey covered 12 lakes."},
+        ),
+        runtime=runtime(provider),
+        config=VerificationConfig(enabled=True),
+        pass_index=2,
+        supported_texts=frozenset({"The survey ended in May."}),
+    )
 
+    # The changed sentence is the only one asked about.
+    assert {claim.span_id for claim in second.claims} == {"V02S000002"}
     carried = carry_forward_supported_spans(first, second)
 
-    verdicts = {assessment.verdict for assessment in carried.assessments}
-    if kept:
-        assert verdicts == {ClaimVerdict.SUPPORTED}
-        assert all(claim.claim_id.startswith("V02C") for claim in carried.claims)
-        assert all(assessment.pass_index == 2 for assessment in carried.assessments)
-        assert "supported_sentence_kept_from_earlier_pass" in carried.diagnostic_codes
-    else:
-        assert carried is second
+    assert [claim.span_id for claim in carried.claims] == [
+        "V02S000001", "V02S000001", "V02S000002", "V02S000002",
+    ]
+    assert len({claim.claim_id for claim in carried.claims}) == 4
+    assert all(claim.claim_id.startswith("V02C") for claim in carried.claims)
+    ids = [claim.claim_id for claim in carried.claims]
+    assert [assessment.claim_id for assessment in carried.assessments] == ids
+    assert [selection.claim_id for selection in carried.selections] == ids
+    assert {assessment.verdict for assessment in carried.assessments} == {ClaimVerdict.SUPPORTED}
+    assert all(assessment.pass_index == 2 for assessment in carried.assessments)
+    assert all(
+        finding.claim_id == assessment.claim_id
+        for assessment in carried.assessments
+        for finding in assessment.findings
+    )
+
+
+@pytest.mark.parametrize(
+    "verdicts",
+    [
+        ("insufficiently_supported", "supported"),
+        ("supported", "contradicted"),
+        ("not_meaningfully_verifiable", "not_meaningfully_verifiable"),
+    ],
+)
+def test_a_sentence_the_first_pass_did_not_support_gets_no_earlier_claims(
+    verdicts: tuple[str, str],
+) -> None:
+    import dataclasses
+
+    first = _survey_pass(1, verdicts)
+    second = _survey_pass(2, ("supported", "supported"))
+    unasked = dataclasses.replace(second, claims=(), assessments=(), selections=(), bundles=())
+
+    assert carry_forward_supported_spans(first, unasked) is unasked
+
+
+def test_a_sentence_the_second_pass_asked_about_keeps_its_new_answer() -> None:
+    first = _survey_pass(1, ("supported", "supported"))
+    second = _survey_pass(2, ("insufficiently_supported", "contradicted"))
+
+    assert carry_forward_supported_spans(first, second) is second
 
 
 def test_a_cited_sentence_that_refers_back_brings_the_sentence_before_it() -> None:
@@ -1016,35 +1066,3 @@ def test_a_present_tense_summary_of_a_past_tense_source_states_the_same_words() 
 
     assert unstated_text(sentence, quotes) is None
     assert evidence_overlap_too_low(sentence, quotes) is False
-
-
-@pytest.mark.parametrize(
-    ("hidden", "retrieval_complete"),
-    [(("supported", "contradicted"), True), (("contradicted",), False)],
-)
-def test_a_contradiction_the_reduction_hides_still_blocks_carrying_support_forward(
-    hidden: tuple[str, ...], retrieval_complete: bool
-) -> None:
-    import dataclasses
-
-    first = _survey_pass(1, ("supported", "supported"))
-    second = _survey_pass(2, ("insufficiently_supported", "supported"))
-    anchor = second.assessments[0]
-    template = second.assessments[1].findings[0]
-    findings = tuple(
-        dataclasses.replace(template, claim_id=anchor.claim_id, verdict=ClaimVerdict(verdict))
-        for verdict in hidden
-    )
-    verdict, codes = reduce_batch_findings(
-        anchor.claim_id, findings, retrieval_complete=retrieval_complete
-    )
-    assert verdict is ClaimVerdict.INSUFFICIENTLY_SUPPORTED
-    second = dataclasses.replace(
-        second,
-        assessments=(
-            dataclasses.replace(anchor, verdict=verdict, findings=findings, downgrades=codes),
-            *second.assessments[1:],
-        ),
-    )
-
-    assert carry_forward_supported_spans(first, second) is second

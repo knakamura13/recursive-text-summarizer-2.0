@@ -12,9 +12,9 @@ During verification, a sentence the verifier finds insufficiently supported
 is rewritten once from its retrieved evidence (within `max_repair_passes`)
 and verified again before it can be dropped. A sentence the overlap floor
 lowered is rewritten with the words its cited source sentences leave
-unstated, and its removal reason names those words. When the rewritten draft
-is verified again, an unchanged sentence that was fully supported before
-keeps that support unless the new check finds a contradiction.
+unstated, and its removal reason names those words. The second check asks
+only about sentences that changed or were not fully supported. The others
+keep the support of the first check.
 
 With verification enabled, exactly one of two verified texts is published:
 

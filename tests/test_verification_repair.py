@@ -728,7 +728,7 @@ def test_verify_and_repair_uses_each_configured_repair_pass_at_most_once() -> No
 
 
 def test_verify_and_repair_keeps_independent_repairs_in_returned_text() -> None:
-    """Pass 1 fixes claim A and pass 3 fixes independent claim B; both survive."""
+    """Pass 1 repairs claim A only and pass 3 repairs claim B; both repairs survive."""
     draft = "Claim A is wrong. Claim B is wrong."
     fully_repaired = "Claim A is fixed. Claim B is fixed."
 
@@ -775,7 +775,8 @@ def test_verify_and_repair_keeps_independent_repairs_in_returned_text() -> None:
             self.responses = iter(
                 (
                     decomposition(1, "Claim A is wrong", "Claim B is wrong"),
-                    findings(1, "contradicted", "supported"),
+                    # The repair answer below leaves claim B out, so pass 3 repairs it.
+                    findings(1, "contradicted", "contradicted"),
                     json.dumps(
                         {
                             "repairs": [
@@ -881,7 +882,8 @@ def test_verify_and_repair_discards_nested_repairs_when_continuation_fails() -> 
             self.responses = iter(
                 (
                     decomposition(1, "Claim A is wrong", "Claim B is wrong"),
-                    findings(1, "contradicted", "supported"),
+                    # The repair answer below leaves claim B out, so pass 3 repairs it.
+                    findings(1, "contradicted", "contradicted"),
                     json.dumps(
                         {
                             "repairs": [
