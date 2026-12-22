@@ -2452,13 +2452,14 @@ def _plain_characters(character: str) -> str:
     return character.translate(_QUOTE_EQUIVALENTS).translate(_MATH_EQUIVALENTS)
 
 
-def _hats_after_letters(characters: list[str], offsets: list[int]) -> None:
+def _hats_after_letters(characters: list[str], offsets: list[int], text: str) -> None:
     """Move each hat that stands before its letter to after it, so every hat
     follows the letter it marks.
 
     A hat with no letter before it marks the next letter. So does a hat between
     a word and a Greek letter, where the text layer lost the space before the
-    symbol ("for\u02c6\u03b2"). After a single letter it stays on that letter.
+    symbol ("for\u02c6\u03b2"). After a single letter it stays on that letter, and
+    so does a hat that `text` writes as a combining mark or in one letter.
     """
     for index in range(len(characters) - 1):
         if (
@@ -2468,7 +2469,8 @@ def _hats_after_letters(characters: list[str], offsets: list[int]) -> None:
                 index == 0
                 or not characters[index - 1].isalnum()
                 or (
-                    _greek_letter_name(characters[index + 1]) is not None
+                    text[offsets[index]] == _SPACING_HAT
+                    and _greek_letter_name(characters[index + 1]) is not None
                     and "".join(characters[max(index - 2, 0) : index]).isascii()
                     and index >= 2
                     and characters[index - 2].isalpha()
@@ -2515,7 +2517,7 @@ def _normalized_with_offsets(
         for plain in _plain_characters(character):
             characters.append(plain)
             offsets.append(index)
-    _hats_after_letters(characters, offsets)
+    _hats_after_letters(characters, offsets, text)
     breaks = frozenset(
         position
         for position, source in enumerate(offsets)

@@ -547,6 +547,12 @@ def test_ignoring_spaces_does_not_accept_other_text(quote) -> None:
         _one_claim_findings([quote], _SPACELESS_PASSAGE)
 
 
+@pytest.mark.parametrize("passage", ("xy\u0302\u03b2 = 1", "x\u0177\u03b2 = 1"))
+def test_a_hat_joined_to_its_letter_does_not_move_to_the_next_letter(passage) -> None:
+    with pytest.raises(VerificationResponseError, match="quote not in evidence"):
+        _one_claim_findings(["xy\u03b2\u0302 = 1"], passage)
+
+
 def test_two_quotes_of_the_same_source_text_count_once() -> None:
     findings = _one_claim_findings(
         ['it didn\'t bend.', "it didn\u2019t\n\nbend."], _PASSAGE
