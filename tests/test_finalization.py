@@ -2021,19 +2021,13 @@ _REWRITTEN = "Dana Okafor leads the survey team."
 _STEADY = "The survey ended in May."
 
 
-@pytest.mark.parametrize("recheck", ["insufficiently_supported", "contradicted"])
-def test_an_unchanged_supported_sentence_keeps_its_support_when_a_recheck_only_finds_it_insufficient(
-    tmp_path, recheck
-) -> None:
+def test_a_repair_does_not_ask_again_about_a_supported_unchanged_sentence(tmp_path) -> None:
+    asked: list[tuple[str, str]] = []
+
     def decide(claim, request):
         text = claim["span_text"].strip()
-        second_pass = request.operation_id.endswith(":V02")
-        if text == _LEAD_PADDED:
-            return "insufficiently_supported"
-        if text == _STEADY and second_pass:
-            # A second sampled answer on the same, unchanged sentence.
-            return recheck
-        return "supported"
+        asked.append((request.operation_id.rsplit(":", 1)[-1], text))
+        return "insufficiently_supported" if text == _LEAD_PADDED else "supported"
 
     run, _provider, audit_path = _finalize_draft(
         tmp_path,
@@ -2043,85 +2037,20 @@ def test_an_unchanged_supported_sentence_keeps_its_support_when_a_recheck_only_f
         rewrite=lambda text: _REWRITTEN,
     )
 
-    if recheck == "contradicted":
-        # A contradiction found on the re-check is never overridden.
-        result = run()
-        assert _STEADY not in result.text
-        return
     result = run()
+
     assert result.text == f"{_REWRITTEN} {_STEADY}"
+    assert ("V01", _STEADY) in asked
+    assert {text for pass_id, text in asked if pass_id == "V02"} == {_REWRITTEN}
     audit = json.loads(audit_path.read_text(encoding="utf-8"))
     assert audit["publication"]["kind"] == "editorial"
-    assert "supported_sentence_kept_from_earlier_pass" in audit["verification"]["warning_codes"]
+    # The audit of the last pass still holds every published sentence's claims.
     final = audit["verification"]["passes"][-1]
     assert {item["verdict"] for item in final["assessments"]} == {"supported"}
-
-
-def test_a_recheck_contradiction_hidden_by_reduction_keeps_earlier_support_away(
-    tmp_path, monkeypatch
-) -> None:
-    """A supported and a contradicting finding reduce to insufficient support;
-    the unchanged sentence must not inherit its earlier support (#229 review)."""
-    import dataclasses
-
-    import summarizer.verification as verification
-
-    real = verification.verify_draft_once
-
-    def recheck_with_conflict(draft, **kwargs):
-        result = real(draft, **kwargs)
-        if kwargs["pass_index"] != 2:
-            return result
-        steady = {
-            claim.claim_id
-            for claim in result.claims
-            for span in result.spans
-            if claim.span_id == span.span_id and span.text.strip() == _STEADY
-        }
-        assessments = []
-        for assessment in result.assessments:
-            if assessment.claim_id in steady:
-                supported = assessment.findings[0]
-                contradicting = dataclasses.replace(
-                    supported, verdict=verification.ClaimVerdict.CONTRADICTED
-                )
-                findings = (supported, contradicting)
-                verdict, codes = verification.reduce_batch_findings(
-                    assessment.claim_id, findings, retrieval_complete=True
-                )
-                assessment = dataclasses.replace(
-                    assessment, verdict=verdict, findings=findings, downgrades=codes
-                )
-            assessments.append(assessment)
-        return dataclasses.replace(result, assessments=tuple(assessments))
-
-    monkeypatch.setattr(verification, "verify_draft_once", recheck_with_conflict)
-
-    def decide(claim, request):
-        return (
-            "insufficiently_supported"
-            if claim["span_text"].strip() == _LEAD_PADDED
-            else "supported"
-        )
-
-    run, _provider, audit_path = _finalize_draft(
-        tmp_path,
-        source=f"{_REWRITTEN} {_STEADY}",
-        draft=f"{_LEAD_PADDED} {_STEADY}",
-        decide=decide,
-        rewrite=lambda text: _REWRITTEN,
-    )
-
-    result = run()
-
-    assert _STEADY not in result.text
-    audit = json.loads(audit_path.read_text(encoding="utf-8"))
-    assert "supported_sentence_kept_from_earlier_pass" not in audit["verification"]["warning_codes"]
-    removed = {item["text"]: item for item in audit["publication"]["removed_sentences"]}
-    (claim,) = removed[_STEADY]["claims"]
-    assert claim["claim_id"].startswith("V02C")
-    assert claim["verifier_verdicts"] == ["supported", "contradicted"]
-    assert claim["downgrades"] == ["conflicting_evidence"]
+    assert {claim["span_id"] for claim in final["claims"]} == {
+        span["span_id"] for span in final["spans"]
+    }
+    assert len(final["spans"]) == 2
 
 
 @pytest.mark.parametrize(
