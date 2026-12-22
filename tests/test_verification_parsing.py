@@ -411,7 +411,6 @@ def test_a_quote_leaving_out_a_page_marker_or_a_space_before_punctuation_is_reco
     "quote",
     (
         "keep refiting the model",
-        "rep ort the fitted effect.",
         "An email.",
         # Half of a ligature is not its letter: "the f" does not quote "the ﬁ".
         "the f",
@@ -442,7 +441,6 @@ def test_a_quote_of_a_paged_passage_differing_by_any_other_character_is_still_re
     "quote",
     (
         "We avoid fitting the model.",
-        "trade-off de pends on k.",
         "trade-off de-pends on-k.",
         "We avoid re-fitting the model.",
         "We avoid ref",
@@ -498,6 +496,61 @@ def test_a_quote_writing_math_in_another_unicode_form_is_recorded_as_the_source_
 def test_math_forms_do_not_accept_another_letter_a_missing_hat_or_a_new_space(quote) -> None:
     with pytest.raises(VerificationResponseError, match="quote not in evidence"):
         _one_claim_findings([quote], _MATH_PASSAGE)
+
+
+# A PDF text layer that lost the space beside each italic word and symbol, and
+# one that spells a not-equal sign, mu and an asterisk in its own way.
+_SPACELESS_PASSAGE = (
+    "One option usesn-gram counts, which growk times. The errors for\u02c6\u03b20 and\n"
+    "\u02c6\u03b21 come from n = 3 00 pairs in Z\u22171, where I(y \u0338=\u02c6y) and "
+    "\u02c6\u00b5 =0.4213. We ob-\nservek groups."
+)
+
+
+@pytest.mark.parametrize(
+    ("quote", "recorded"),
+    (
+        ("One option uses n-gram counts, which grow k times.", "One option usesn-gram counts, which growk times."),
+        ("errors for \u03b2\u03020 and \u03b2\u03021 come", "errors for\u02c6\u03b20 and\n\u02c6\u03b21 come"),
+        ("pairs in Z*1, where", "pairs in Z\u22171, where"),
+        ("I(y \u2260 y\u0302)", "I(y \u0338=\u02c6y)"),
+        ("\u03bc\u0302 = 0.4213", "\u02c6\u00b5 =0.4213"),
+        ("We observe k groups", "We ob-\nservek groups"),
+        # A stray space inside a word still copies the source's own letters.
+        ("One op tion uses", "One option uses"),
+    ),
+)
+def test_a_quote_that_restores_a_lost_space_is_recorded_as_the_source_text(quote, recorded) -> None:
+    findings = _one_claim_findings([quote], _SPACELESS_PASSAGE)
+
+    assert findings[0].verdict is ClaimVerdict.SUPPORTED
+    assert findings[0].exact_quotes == (recorded,)
+
+
+@pytest.mark.parametrize(
+    "quote",
+    (
+        # Another word, a word left out, or a word added.
+        "One option uses m-gram counts",
+        "One option n-gram counts",
+        "One option uses the n-gram counts",
+        # Another number, or digits that the source keeps apart.
+        "n = 300 pairs",
+        "\u03bc\u0302 = 0.4231",
+        # A symbol without its hat, or an equals sign for a not-equal sign.
+        "errors for \u03b20 and",
+        "I(y = y\u0302)",
+    ),
+)
+def test_ignoring_spaces_does_not_accept_other_text(quote) -> None:
+    with pytest.raises(VerificationResponseError, match="quote not in evidence"):
+        _one_claim_findings([quote], _SPACELESS_PASSAGE)
+
+
+@pytest.mark.parametrize("passage", ("xy\u0302\u03b2 = 1", "x\u0177\u03b2 = 1"))
+def test_a_hat_joined_to_its_letter_does_not_move_to_the_next_letter(passage) -> None:
+    with pytest.raises(VerificationResponseError, match="quote not in evidence"):
+        _one_claim_findings(["xy\u03b2\u0302 = 1"], passage)
 
 
 def test_two_quotes_of_the_same_source_text_count_once() -> None:

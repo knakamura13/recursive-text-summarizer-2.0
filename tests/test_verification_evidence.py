@@ -163,7 +163,7 @@ def test_index_is_immutable_and_reused_for_multiple_claims() -> None:
     )
 
     assert first.passages == second.passages
-    assert first.selection.retrieval_method == "lexical-overlap-required/4"
+    assert first.selection.retrieval_method == "lexical-overlap-required/5"
 
 
 def runtime(*, context_window_tokens: int = 100) -> VerificationRuntime:
@@ -284,6 +284,45 @@ def test_required_segments_ignore_bare_single_digits() -> None:
     required = required_segment_ids(claim(claim_text), index)
     assert "S000002" in required
     assert "S000001" not in required
+
+
+@pytest.mark.parametrize(
+    ("claim_text", "wanted"),
+    [
+        ("Section 7.4.2 covers the first approach", {"S000002"}),
+        ("Section 7.4 holds the lab", {"S000002"}),
+        ("the estimate is about 18.46", {"S000003"}),
+        ("the area is 1,200 acres", {"S000004"}),
+    ],
+)
+def test_a_number_with_points_requires_the_segment_that_holds_it_whole(
+    claim_text: str, wanted: set[str]
+) -> None:
+    source = {
+        "S000001": "Section 7, part 4, has 2 approaches. In 18 of 46 tries it held.",
+        "S000002": "7.4.2 The First Approach\n\nWe split the data.",
+        "S000003": "The error is approximately 18.46.",
+        "S000004": "The park covers 1,200 acres.",
+    }
+    index = build_source_lexical_index(provenance_ids=tuple(source), source=source)
+
+    assert required_segment_ids(claim(claim_text), index) == wanted
+
+
+def test_evidence_for_a_section_number_starts_with_that_section() -> None:
+    source = {
+        "S000001": "The section on approach 7 has 4 parts and 2 covers the first approach.",
+        "S000002": "7.4.2 Holdout\n\nWe split the data.",
+    }
+    bundle = select_claim_evidence(
+        claim("Section 7.4.2 covers the first approach"),
+        span_text="Section 7.4.2 covers the first approach.",
+        source_index=build_source_lexical_index(provenance_ids=tuple(source), source=source),
+        counter=ConservativeUtf8TokenCounter(),
+        max_tokens=1000,
+    )
+
+    assert bundle.selection.selected_ids[0] == "S000002"
 
 
 def test_work_item_packing_rejects_one_oversized_item_before_provider_use() -> None:

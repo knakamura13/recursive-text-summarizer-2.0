@@ -1419,8 +1419,12 @@ def test_a_restored_source_sentence_does_not_hide_an_unfinished_ending(tmp_path)
         "verification/23",
         # An overlap floor that failed a run of three unstated words (#160).
         "verification/25",
-        # A second pass that asked again about supported, unchanged sentences.
+        # Quotes that restored a space the source's text layer had lost (#241).
         "verification/26",
+        # Evidence that split a number at its points, so "7.4.2" named no passage.
+        "verification/27",
+        # A second pass that asked again about supported, unchanged sentences.
+        "verification/28",
     ],
 )
 def test_verification_results_cached_by_older_code_are_not_reused(

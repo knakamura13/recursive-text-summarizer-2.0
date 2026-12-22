@@ -173,6 +173,7 @@ RETRIEVAL_METHODS = frozenset(
         "lexical-overlap/1",
         "lexical-overlap-required/3",
         "lexical-overlap-required/4",
+        "lexical-overlap-required/5",
         "lexical-overlap/1-escalation",
         "lexical-overlap/1-escalated",
     }
@@ -1196,10 +1197,12 @@ _WARD_OR_DISTRICT = re.compile(
     r"\b(?:Ward|District)\s+\d+\b",
     flags=re.IGNORECASE,
 )
+# A number with points inside it ("7.4.2", "18.46") counts whole. Split at its
+# points, a section number is only single digits, which name no passage.
 _SIGNIFICANT_NUMBER = re.compile(
-    r"\b\d{2,}\b|\b\d{1,3}(?:,\d{3})+\b"
+    r"\b\d+(?:\.\d+)+\b|\b\d{1,3}(?:,\d{3})+\b|\b\d{2,}\b"
 )
-_EVIDENCE_RETRIEVAL_METHOD = "lexical-overlap-required/4"
+_EVIDENCE_RETRIEVAL_METHOD = "lexical-overlap-required/5"
 
 
 def _claim_literal_tokens(claim: Claim) -> tuple[tuple[str, ...], tuple[str, ...], tuple[str, ...]]:
@@ -2432,8 +2435,15 @@ _SPACE_BEFORE_CLOSER = re.compile(r"\s+(?=[,.;:!?)\]])")
 # combining mark (U+0302) or one precomposed letter ("\u0177").
 _SPACING_HAT = "\u02c6"
 _COMBINING_HAT = "\u0302"
-# Two forms of one math letter: lunate epsilon (U+03F5) and epsilon (U+03B5).
-_MATH_EQUIVALENTS = str.maketrans({"\u03f5": "\u03b5", _COMBINING_HAT: _SPACING_HAT})
+# Two forms of one math character: lunate epsilon (U+03F5) and epsilon, the
+# micro sign (U+00B5) and mu, the asterisk operator (U+2217) and an asterisk,
+# and a not-equal sign that a PDF text layer writes as a stroke and an equals sign.
+_MATH_EQUIVALENTS = str.maketrans(
+    {
+        "\u03f5": "\u03b5", "\u00b5": "\u03bc", "\u2217": "*",
+        "\u2260": "\u0338=", _COMBINING_HAT: _SPACING_HAT,
+    }
+)
 
 
 def _plain_characters(character: str) -> str:
@@ -2445,14 +2455,30 @@ def _plain_characters(character: str) -> str:
     return character.translate(_QUOTE_EQUIVALENTS).translate(_MATH_EQUIVALENTS)
 
 
-def _hats_after_letters(characters: list[str], offsets: list[int]) -> None:
-    """Move each hat that stands before a letter, with no letter before it, to
-    after that letter, so every hat follows the letter it marks."""
+def _hats_after_letters(characters: list[str], offsets: list[int], text: str) -> None:
+    """Move each hat that stands before its letter to after it, so every hat
+    follows the letter it marks.
+
+    A hat with no letter before it marks the next letter. So does a hat between
+    a word and a Greek letter, where the text layer lost the space before the
+    symbol ("for\u02c6\u03b2"). After a single letter it stays on that letter, and
+    so does a hat that `text` writes as a combining mark or in one letter.
+    """
     for index in range(len(characters) - 1):
         if (
             characters[index] == _SPACING_HAT
             and characters[index + 1].isalpha()
-            and (index == 0 or not characters[index - 1].isalnum())
+            and (
+                index == 0
+                or not characters[index - 1].isalnum()
+                or (
+                    text[offsets[index]] == _SPACING_HAT
+                    and _greek_letter_name(characters[index + 1]) is not None
+                    and "".join(characters[max(index - 2, 0) : index]).isascii()
+                    and index >= 2
+                    and characters[index - 2].isalpha()
+                )
+            )
         ):
             characters[index], characters[index + 1] = characters[index + 1], characters[index]
             offsets[index], offsets[index + 1] = offsets[index + 1], offsets[index]
@@ -2494,7 +2520,7 @@ def _normalized_with_offsets(
         for plain in _plain_characters(character):
             characters.append(plain)
             offsets.append(index)
-    _hats_after_letters(characters, offsets)
+    _hats_after_letters(characters, offsets, text)
     breaks = frozenset(
         position
         for position, source in enumerate(offsets)
@@ -2511,11 +2537,21 @@ def _whole_characters(offsets: list[int], start: int, end: int) -> bool:
     return not starts_inside and not ends_inside
 
 
+def _keeps_its_spacing(before: str, after: str) -> bool:
+    """True for a digit beside another digit, a letter, a hat, a point or a
+    comma, where a space changes the number or symbol ("3 5", "\u03c32 X")."""
+    return any(side.isdigit() for side in (before, after)) and all(
+        side.isalnum() or side in (_SPACING_HAT, ".", ",") for side in (before, after)
+    )
+
+
 def _find_quote(
     normalized: str,
     offsets: list[int],
     breaks: frozenset[int],
     wanted: str,
+    *,
+    lost_spaces: bool = False,
 ) -> tuple[int, int] | None:
     """The first span of `normalized` that `wanted` copies, or None.
 
@@ -2524,10 +2560,28 @@ def _find_quote(
     break is decided on its own, so one quote can keep the hyphen of
     "bias-\\nvariance" and drop the hyphen of "de-\\npends". A letter in
     `wanted` does not match a letter that carries a hat in `normalized`.
+
+    With `lost_spaces`, a space of `wanted` may be missing in `normalized`
+    ("usesn-gram counts"), and `normalized` may have one more beside a symbol
+    ("= \u0177"). A space beside a digit still counts, as in
+    `_keeps_its_spacing`, and so does one that parts two words of `normalized`.
     """
     parts: list[str] = []
     kinds: list[str] = []
     for index, character in enumerate(wanted):
+        before = wanted[index - 1] if index else " "
+        if lost_spaces and character == " ":
+            after = wanted[index + 1 : index + 2]
+            parts.append(" " if _keeps_its_spacing(before, after) else " ?")
+            continue
+        if (
+            lost_spaces
+            and before != " "
+            and not (before.isalnum() and character.isalnum())
+            and _SPACING_HAT != character
+            and not _keeps_its_spacing(before, character)
+        ):
+            parts.append(" ?")
         if character == "-":
             parts.append("(-?)")
             kinds.append("hyphen")
@@ -2560,7 +2614,11 @@ def locate_quote(quote: str, passage: str) -> str | None:
     a hyphen or dash at a line break also matches joined, with or without the
     hyphen, decided separately for each line break. Math forms count as one:
     a hat written before its letter, after it, as a combining mark or in one
-    precomposed letter, and lunate epsilon with epsilon.
+    precomposed letter, lunate epsilon with epsilon, the micro sign with mu, the
+    asterisk operator with an asterisk, and both spellings of a not-equal sign.
+    When no such match exists, the quote may also restore a space that the text
+    layer lost beside an italic word or a symbol ("usesn-gram counts"), as
+    `_find_quote` describes.
     The passage's original text for that range is returned. Nothing
     looser counts: every other character must be the same, and a match may not
     begin or end inside a ligature.
@@ -2573,14 +2631,13 @@ def locate_quote(quote: str, passage: str) -> str | None:
     if not wanted.replace(_SPACING_HAT, "").strip():
         return None
     joins = [False, True] if _LINE_BREAK_HYPHEN.search(passage) else [False]
-    for join in joins:
-        normalized, offsets, breaks = _normalized_with_offsets(
-            passage, join_hyphen_breaks=join
-        )
-        span = _find_quote(normalized, offsets, breaks, wanted)
-        if span is not None:
-            covered = offsets[span[0] : span[1]]
-            return passage[min(covered) : max(covered) + 1]
+    forms = [_normalized_with_offsets(passage, join_hyphen_breaks=join) for join in joins]
+    for lost_spaces in (False, True):
+        for normalized, offsets, breaks in forms:
+            span = _find_quote(normalized, offsets, breaks, wanted, lost_spaces=lost_spaces)
+            if span is not None:
+                covered = offsets[span[0] : span[1]]
+                return passage[min(covered) : max(covered) + 1]
     return None
 
 
