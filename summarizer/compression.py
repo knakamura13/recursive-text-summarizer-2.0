@@ -488,10 +488,15 @@ def _compression_chunks(text: str) -> list[tuple[str, str, bool]]:
     separator, so a slice kept verbatim restores the original word. `split`
     marks those pieces, which end wherever the cut fell rather than at the
     end of a sentence.
+
+    `chunk_text_by_sentences` does not count the space it puts before a
+    sentence, so its chunks can run one character over the limit it is given.
+    The limit is lowered by one here, and the space before the first sentence
+    is not counted, so that only a sentence longer than the limit is cut.
     """
     chunks: list[tuple[str, str, bool]] = []
-    for chunk in chunk_text_by_sentences(text, CHUNK_CHAR_LIMIT):
-        if len(chunk) <= CHUNK_CHAR_LIMIT:
+    for chunk in chunk_text_by_sentences(text, CHUNK_CHAR_LIMIT - 1):
+        if len(chunk.strip()) <= CHUNK_CHAR_LIMIT:
             chunks.append(("\n\n", chunk, False))
             continue
         current = ""
