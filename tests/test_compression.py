@@ -462,6 +462,34 @@ def test_an_unpunctuated_run_is_sent_in_bounded_chunks_with_their_allowances() -
     assert "\n\n" not in result.text
 
 
+def _sentence_of(length: int, first: str) -> str:
+    """One sentence of exactly `length` characters."""
+    return (first + " word" * length)[: length - 2].rstrip().ljust(length - 1, "s") + "."
+
+
+@pytest.mark.parametrize(
+    "lengths",
+    [
+        pytest.param((1000,), id="one sentence of exactly the limit"),
+        pytest.param((500, 499), id="first chunk one over with its space"),
+        pytest.param((900, 500, 500), id="later chunk one over with its space"),
+    ],
+)
+def test_sentences_that_fill_a_chunk_to_the_limit_are_not_cut(lengths) -> None:
+    """The uncounted space once cut the last word off into a request of its own."""
+    from summarizer.compression import CHUNK_CHAR_LIMIT, _compression_chunks
+
+    sentences = [_sentence_of(length, "The") for length in lengths]
+    assert [len(sentence) for sentence in sentences] == list(lengths)
+
+    chunks = _compression_chunks(" ".join(sentences))
+
+    assert not any(split for _separator, _chunk, split in chunks)
+    assert all(chunk.endswith(".") for _separator, chunk, _split in chunks)
+    assert all(len(chunk.strip()) <= CHUNK_CHAR_LIMIT for _separator, chunk, _split in chunks)
+    assert " ".join(chunk.strip() for _separator, chunk, _split in chunks) == " ".join(sentences)
+
+
 # One chunk: a quotation-heavy passage well above a small target.
 _QUOTED = (
     "The coach met the team before the final. She told them the plan in detail. "
