@@ -833,11 +833,13 @@ MIN_CLAUSE_WORDS = 3
 # One or two shared words can still clear the 15% floor (#185). A stretch of
 # at least this many content words must share `MIN_SHARED_CONTENT_WORDS` of
 # them. A shorter stretch is left to the 15% floor, so a five-word sentence
-# can still rest on one quoted word. A run of `MIN_CLAUSE_WORDS` unstated
-# content words is an added fact when the quotes themselves state at least
-# `MIN_SHARED_CONTENT_WORDS` content words.
+# can still rest on one quoted word. A run of `MIN_UNSTATED_RUN_WORDS`
+# unstated content words is an added fact when the quotes themselves state at
+# least `MIN_SHARED_CONTENT_WORDS` content words. A run of 3 mostly caught
+# true sentences that name their subject in their own words (#160).
 MIN_SHARED_CONTENT_WORDS = 3
 MIN_SHARED_WORD_SPAN = 6
+MIN_UNSTATED_RUN_WORDS = 4
 _CLAUSE_BREAK = re.compile(r"[,;:()\u2013\u2014]| - ")
 # English stems, so that word forms match ("gatherings" and "gather",
 # "cities" and "city").
@@ -980,14 +982,14 @@ def _content_words(text: str) -> set[str]:
 
 
 def _unstated_run(sequence: Sequence[str], quoted: set[str]) -> bool:
-    """True when `MIN_CLAUSE_WORDS` content words in a row are absent from `quoted`."""
+    """True when `MIN_UNSTATED_RUN_WORDS` content words in a row are not in `quoted`."""
     run = 0
     for word in sequence:
         if word in quoted:
             run = 0
             continue
         run += 1
-        if run >= MIN_CLAUSE_WORDS:
+        if run >= MIN_UNSTATED_RUN_WORDS:
             return True
     return False
 
@@ -999,7 +1001,7 @@ def evidence_overlap_too_low(text: str, quotes: Sequence[str]) -> bool:
     `MIN_CLAUSE_WORDS` content words. A stretch of `MIN_SHARED_WORD_SPAN`
     content words that clears that floor on fewer than
     `MIN_SHARED_CONTENT_WORDS` quote words is still unstated. So is a run of
-    `MIN_CLAUSE_WORDS` content words the quotes do not contain, when those
+    `MIN_UNSTATED_RUN_WORDS` content words the quotes do not contain, when those
     quotes state at least `MIN_SHARED_CONTENT_WORDS` content words. Clauses
     are split at commas, semicolons, colons, dashes and brackets. A shorter
     clause is covered only by the sentence checks. Text with no content words
@@ -2049,6 +2051,15 @@ def _keep_span_spacing(proposal: RepairProposal, span: DraftSpan) -> RepairPropo
     return replace(proposal, replacement=f"{leading}{body}{trailing}")
 
 
+def _repeats_its_span(proposal: RepairProposal, span: DraftSpan) -> bool:
+    """Whether a proposal would leave the draft as it is.
+
+    Applying one changes nothing, so the pass after it would verify the same
+    text again.
+    """
+    return _keep_span_spacing(proposal, span).replacement == span.text
+
+
 def parse_repair_proposals(
     text: str, *, items: Sequence[RepairWorkItem]
 ) -> tuple[RepairProposal, ...]:
@@ -2057,8 +2068,8 @@ def parse_repair_proposals(
     An unusable record costs only its own span. That span keeps its text and
     its contradicted verdict, so publication drops it. A record is unusable
     when it names a span that was not asked about or is named twice, carries
-    another hash, is not the record schema, is not a valid proposal, or
-    leaves out a supported anchor. A span with no record is left as it was.
+    another hash, is not the record schema, is not a valid proposal, repeats
+    its span's text, or leaves out a supported anchor. A span with no record is left as it was.
     Only an answer that is not one object holding a list of repairs raises
     `VerificationResponseError`.
     """
@@ -2092,7 +2103,9 @@ def parse_repair_proposals(
             )
         except ValueError:
             continue
-        if any(anchor not in proposal.replacement for anchor in item.preserved_anchors):
+        if any(
+            anchor not in proposal.replacement for anchor in item.preserved_anchors
+        ) or _repeats_its_span(proposal, item.span):
             continue
         proposals.append(proposal)
     return tuple(proposals)
@@ -2106,8 +2119,8 @@ def parse_rewrite_proposals(
     A rewrite replaces a span that is otherwise dropped, so an unusable record
     costs only its own span: that span keeps its text and its verdict. A record
     is unusable when it names a span that was not asked about or is named
-    twice, carries another hash, removes the span, has no text, or leaves out
-    a supported anchor. A span with no record is left as it was. A span the
+    twice, carries another hash, removes the span, has no text, repeats the
+    span's text, or leaves out a supported anchor. A span with no record is left as it was. A span the
     answer removes also stays in the draft: publication drops it, and can then
     see when the next sentence refers back to it. A record that is not the
     record schema (a missing or null field, an unknown action, an extra key)
@@ -2139,14 +2152,15 @@ def parse_rewrite_proposals(
             or any(anchor not in repair.replacement for anchor in item.preserved_anchors)
         ):
             continue
-        proposals.append(
-            RepairProposal(
-                span_id=repair.span_id,
-                original_hash=repair.original_hash,
-                action=repair.action,
-                replacement=repair.replacement,
-            )
+        proposal = RepairProposal(
+            span_id=repair.span_id,
+            original_hash=repair.original_hash,
+            action=repair.action,
+            replacement=repair.replacement,
         )
+        if _repeats_its_span(proposal, item.span):
+            continue
+        proposals.append(proposal)
     return tuple(proposals)
 
 
@@ -3941,7 +3955,7 @@ def verify_and_repair(
     return coordinator.resolve(
         stage="verification",
         work_id=work_id,
-        prompt_version="verification/24",
+        prompt_version="verification/26",
         schema_version="verification/1",
         input_value={
             "source_id": source_id,

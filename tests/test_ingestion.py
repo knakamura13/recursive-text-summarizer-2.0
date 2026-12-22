@@ -75,14 +75,13 @@ def test_decode_error_mentions_path_and_encoding(tmp_path: Path) -> None:
     assert isinstance(caught.value.__cause__, UnicodeDecodeError)
 
 
-def test_read_error_mentions_path_and_encoding(tmp_path: Path) -> None:
+def test_read_error_names_the_path_and_the_reason_not_the_encoding(tmp_path: Path) -> None:
     path = tmp_path / "missing.txt"
 
     with pytest.raises(SourceReadError) as caught:
         read_source(path)
 
-    assert str(path) in str(caught.value)
-    assert "utf-8" in str(caught.value).lower()
+    assert str(caught.value) == f"could not read {path}: No such file or directory"
     assert isinstance(caught.value.__cause__, OSError)
 
 

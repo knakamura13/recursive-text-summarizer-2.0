@@ -1522,6 +1522,63 @@ def test_a_rewrite_record_that_removes_its_span_is_not_used() -> None:
     assert parse_rewrite_proposals(answer, items=[item]) == ()
 
 
+@pytest.mark.parametrize("parse", (parse_rewrite_proposals, parse_repair_proposals))
+@pytest.mark.parametrize("replacement", ("Costs fell. ", "Costs fell.", " Costs fell"))
+def test_a_record_that_repeats_its_span_is_not_used(parse, replacement) -> None:
+    span, _ = split_draft_spans("Costs fell. Sales doubled.", pass_index=1)
+    item = RepairWorkItem(
+        span=span,
+        triggering_claim_ids=("V01C000001",),
+        evidence=(SourcePassage("S000001", "Output rose to 42 units."),),
+        preserved_anchors=(),
+    )
+    record = {
+        "span_id": span.span_id,
+        "original_hash": span.content_hash,
+        "action": "replace",
+    }
+
+    repeated = json.dumps({"repairs": [{**record, "replacement": replacement}]})
+    changed = json.dumps({"repairs": [{**record, "replacement": "Costs fell by 3%."}]})
+
+    assert parse(repeated, items=[item]) == ()
+    assert len(parse(changed, items=[item])) == 1
+
+
+def test_a_draft_whose_only_rewrite_repeats_it_is_not_verified_again() -> None:
+    def answer(operation, payload):
+        if operation.startswith("verification-rewrite:"):
+            return {"repairs": [
+                {
+                    "span_id": item["span_id"],
+                    "original_hash": item["original_hash"],
+                    "action": "replace",
+                    "replacement": item["span_text"],
+                }
+                for item in payload["rewrites"]
+            ]}
+        return _contradiction_and_unsupported_answer(operation, payload)
+
+    provider = _OperationProvider(answer)
+
+    result = verify_and_repair(
+        "The box is blue.",
+        source_id="a" * 64,
+        source_index=build_source_lexical_index(
+            provenance_ids=("S000001",), source={"S000001": "The box is red."}
+        ),
+        runtime=VerificationRuntime(
+            provider, ConservativeUtf8TokenCounter(), "model", 30, 10_000
+        ),
+        config=VerificationConfig(enabled=True),
+    )
+
+    assert result.failure_codes == ("repair_failed",)
+    assert not any(
+        (request.operation_id or "").endswith(":V02") for request in provider.requests
+    )
+
+
 @pytest.mark.parametrize(
     "broken",
     [{"replacement": None}, {"action": "keep"}],
@@ -1693,6 +1750,18 @@ def test_a_rewrite_still_applies_when_the_contradiction_repair_in_its_pass_is_un
     assert result.failure_codes == ("repair_reverification_failed",)
     assert "repair_unusable" in result.diagnostic_codes
     assert "repair_failed" not in result.diagnostic_codes
+
+
+def test_verification_cache_key_is_raised_for_repeated_records():
+    # Whole verification results are cached by this key. Results cached while a
+    # record that repeats its span was applied must not be reused.
+    import inspect
+    import re
+
+    import summarizer.verification as verification_module
+
+    versions = re.findall(r'prompt_version="verification/(\d+)"', inspect.getsource(verification_module))
+    assert versions and min(int(v) for v in versions) >= 25
 
 
 def test_verification_cache_key_is_raised_for_repair_records():
