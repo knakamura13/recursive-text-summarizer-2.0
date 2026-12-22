@@ -833,11 +833,13 @@ MIN_CLAUSE_WORDS = 3
 # One or two shared words can still clear the 15% floor (#185). A stretch of
 # at least this many content words must share `MIN_SHARED_CONTENT_WORDS` of
 # them. A shorter stretch is left to the 15% floor, so a five-word sentence
-# can still rest on one quoted word. A run of `MIN_CLAUSE_WORDS` unstated
-# content words is an added fact when the quotes themselves state at least
-# `MIN_SHARED_CONTENT_WORDS` content words.
+# can still rest on one quoted word. A run of `MIN_UNSTATED_RUN_WORDS`
+# unstated content words is an added fact when the quotes themselves state at
+# least `MIN_SHARED_CONTENT_WORDS` content words. A run of 3 mostly caught
+# true sentences that name their subject in their own words (#160).
 MIN_SHARED_CONTENT_WORDS = 3
 MIN_SHARED_WORD_SPAN = 6
+MIN_UNSTATED_RUN_WORDS = 4
 _CLAUSE_BREAK = re.compile(r"[,;:()\u2013\u2014]| - ")
 # English stems, so that word forms match ("gatherings" and "gather",
 # "cities" and "city").
@@ -980,14 +982,14 @@ def _content_words(text: str) -> set[str]:
 
 
 def _unstated_run(sequence: Sequence[str], quoted: set[str]) -> bool:
-    """True when `MIN_CLAUSE_WORDS` content words in a row are absent from `quoted`."""
+    """True when `MIN_UNSTATED_RUN_WORDS` content words in a row are not in `quoted`."""
     run = 0
     for word in sequence:
         if word in quoted:
             run = 0
             continue
         run += 1
-        if run >= MIN_CLAUSE_WORDS:
+        if run >= MIN_UNSTATED_RUN_WORDS:
             return True
     return False
 
@@ -999,7 +1001,7 @@ def evidence_overlap_too_low(text: str, quotes: Sequence[str]) -> bool:
     `MIN_CLAUSE_WORDS` content words. A stretch of `MIN_SHARED_WORD_SPAN`
     content words that clears that floor on fewer than
     `MIN_SHARED_CONTENT_WORDS` quote words is still unstated. So is a run of
-    `MIN_CLAUSE_WORDS` content words the quotes do not contain, when those
+    `MIN_UNSTATED_RUN_WORDS` content words the quotes do not contain, when those
     quotes state at least `MIN_SHARED_CONTENT_WORDS` content words. Clauses
     are split at commas, semicolons, colons, dashes and brackets. A shorter
     clause is covered only by the sentence checks. Text with no content words
@@ -3953,7 +3955,7 @@ def verify_and_repair(
     return coordinator.resolve(
         stage="verification",
         work_id=work_id,
-        prompt_version="verification/25",
+        prompt_version="verification/26",
         schema_version="verification/1",
         input_value={
             "source_id": source_id,

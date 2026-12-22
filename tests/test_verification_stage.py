@@ -225,11 +225,10 @@ def test_a_spelled_out_symbol_matches_its_glyph_in_the_quote(quote: str) -> None
 
 
 def test_a_spelled_out_symbol_does_not_match_a_different_glyph() -> None:
-    sentence = "The model estimates beta-hat-1 from the harbour data."
     quote = "The model estimates \u03c3 from the harbour data."
 
-    assert evidence_overlap_too_low(sentence, [quote]) is True
-    assert unstated_text(sentence, [quote]) == "beta-hat-1"
+    assert evidence_overlap_too_low(SPELLED_SYMBOLS, [quote]) is True
+    assert unstated_text(SPELLED_SYMBOLS, [quote]) == "alpha-hat and beta-hat-1"
 
 
 def test_a_greek_word_is_not_read_as_letter_names() -> None:
@@ -294,7 +293,7 @@ def test_the_floor_keeps_a_sentence_that_spells_out_a_quoted_symbol() -> None:
             "The harbour opened in May.",
         ),
         (
-            "The crew painted the harbour and the northern villages flooded.",
+            "The crew painted the harbour and nine northern villages flooded.",
             "The crew painted the harbour before noon.",
         ),
     ],
@@ -303,6 +302,27 @@ def test_a_clause_that_reuses_a_few_quote_words_is_not_supported(
     sentence: str, quote: str
 ) -> None:
     assert evidence_overlap_too_low(sentence, [quote]) is True
+
+
+@pytest.mark.parametrize(
+    ("sentence", "quote"),
+    [
+        # A true sentence that names its subject in its own words.
+        (
+            "The village survey found the harbour opened in May.",
+            "The harbour opened in May.",
+        ),
+        # The accepted cost: an invented clause this short passes too, and only
+        # the verifier's verdict stands against it.
+        (
+            "The crew painted the harbour and the northern villages flooded.",
+            "The crew painted the harbour before noon.",
+        ),
+    ],
+)
+def test_three_unstated_words_in_a_row_do_not_fail_the_floor(sentence: str, quote: str) -> None:
+    assert len(unstated_text(sentence, [quote]).split()) == 3
+    assert evidence_overlap_too_low(sentence, [quote]) is False
 
 
 def test_a_supported_sentence_with_an_unquoted_clause_is_not_supported() -> None:
