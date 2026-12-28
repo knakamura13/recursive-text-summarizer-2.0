@@ -223,8 +223,10 @@ test('a sentence opens its best passage, and a marked one says why', async ({ pa
 
 test('a table row opens its passage, and removed sentences are listed', async ({ page }) => {
 	await openSummary(page);
-	await page.getByRole('button', { name: 'Source of the row 1950' }).click();
+	await page.getByRole('cell', { name: 'Painted' }).click();
 	await expect(page.getByTestId('study-panel')).toContainText('painted white in 1950');
+	await page.getByRole('button', { name: '1950', exact: true }).press('Enter');
+	await expect(page.getByTestId('study-panel')).toHaveCount(0);
 	await page.getByText('1 sentence was removed because the reading contradicts it').click();
 	await expect(page.getByText('It was painted green.')).toBeVisible();
 });
@@ -266,6 +268,9 @@ test('words in a table stay whole', async ({ page }) => {
 	});
 	const heights = await page.locator('td').evaluateAll((cells) => cells.map((cell) => cell.getBoundingClientRect().height));
 	expect(Math.max(...heights)).toBeLessThan(70);
+	await page.getByRole('button', { name: words[0] }).click();
+	const right = await page.getByTestId('study-panel').evaluate((panel) => panel.getBoundingClientRect().right);
+	expect(right).toBeLessThanOrEqual(page.viewportSize()!.width);
 	expect(await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)).toBeLessThanOrEqual(0);
 });
 

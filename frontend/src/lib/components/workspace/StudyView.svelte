@@ -43,6 +43,10 @@
 		return /\d/.test(marker) ? marker : '•';
 	}
 
+	function hint(item: StudyItem): string {
+		return item.mark ? 'Doubtful: show why and where to look' : 'Show where the reading says this';
+	}
+
 	function show(item: StudyItem) {
 		if (item.passages.length > 0) onshow(item.passages, `Source: ${passageLabel(item.passages[0])}`);
 	}
@@ -97,7 +101,7 @@
 		role="button"
 		tabindex="0"
 		aria-expanded={selected === item.n}
-		title={item.mark ? 'Doubtful: show why and where to look' : 'Show where the reading says this'}
+		title={hint(item)}
 		onclick={() => select(item)}
 		onkeydown={(event) => onItemKey(event, item)}>{@render inline(item.text)}{@render markNote(item)}</span
 	>{' '}
@@ -218,28 +222,39 @@
 						<table>
 							{#if block.header.length > 0}
 								<thead>
-									<tr>{#each block.header as cell, c (c)}<th scope="col">{@render inline(cell)}</th>{/each}<th class="open"
-											><span class="visually-hidden">Source</span></th
-										></tr>
+									<tr>{#each block.header as cell, c (c)}<th scope="col">{@render inline(cell)}</th>{/each}</tr>
 								</thead>
 							{/if}
 							<tbody>
 								{#each block.items as row (row.n)}
-									<tr id="study-item-{row.n}" class:marked={row.mark !== null} class:selected={selected === row.n}>
-										{#each row.cells as cell, c (c)}<td>{@render inline(cell)}{#if c === 0}{@render markNote(row)}{/if}</td>{/each}
-										<td class="open">
-											<button
-												type="button"
-												class="button ghost small"
-												aria-expanded={selected === row.n}
-												aria-label="Source of the row {plainInline(row.cells[0] ?? '')}"
-												title={row.mark ? 'Doubtful: show why and where to look' : 'Show where the reading says this row'}
-												onclick={() => select(row)}>Source</button
-											>
-										</td>
+									<!-- The first cell holds the button for keys and screen readers. A click works on the whole row. -->
+									<!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_noninteractive_element_interactions -->
+									<tr
+										id="study-item-{row.n}"
+										class="row"
+										class:marked={row.mark !== null}
+										class:selected={selected === row.n}
+										title={hint(row)}
+										onclick={() => select(row)}
+									>
+										{#each row.cells as cell, c (c)}
+											<td>
+												{#if c === 0}
+													<span
+														role="button"
+														tabindex="0"
+														aria-expanded={selected === row.n}
+														title={hint(row)}
+														onkeydown={(event) => onItemKey(event, row)}>{@render inline(cell || '…')}{@render markNote(row)}</span
+													>
+												{:else}
+													{@render inline(cell)}
+												{/if}
+											</td>
+										{/each}
 									</tr>
 									{#if row.n === selected}
-										<tr><td class="panel-cell" colspan={row.cells.length + 1}>{@render panel(row)}</td></tr>
+										<tr><td class="panel-cell" colspan={row.cells.length}>{@render panel(row)}</td></tr>
 									{/if}
 								{/each}
 							</tbody>
@@ -504,6 +519,7 @@
 	.table {
 		margin: 0 0 var(--space-4);
 		overflow-x: auto;
+		container-type: inline-size;
 	}
 
 	table {
@@ -528,9 +544,16 @@
 		font-weight: 600;
 	}
 
-	.open {
-		width: 1%;
-		white-space: nowrap;
+	.row {
+		cursor: pointer;
+	}
+
+	.row > td {
+		transition: background-color 120ms ease;
+	}
+
+	.row:hover:not(.selected) > td {
+		background: var(--color-amber-soft);
 	}
 
 	tr.marked > td:first-child {
@@ -541,7 +564,19 @@
 		background: var(--color-highlight);
 	}
 
+	.row:active > td {
+		background: var(--color-amber-border);
+	}
+
+	.panel-cell {
+		padding: 0;
+	}
+
+	/* As wide as the visible part of the table, and it stays there while the table scrolls. */
 	.panel-cell .panel {
+		position: sticky;
+		left: 0;
+		width: 100cqi;
 		margin: 0;
 		overflow-wrap: anywhere;
 	}
