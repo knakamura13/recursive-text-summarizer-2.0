@@ -197,7 +197,8 @@ def run_study(
 
     on_stage(StageEvent(StageName.PUBLISHING, "active"))
     pages = PageMap.from_json(revision["page_map_json"])
-    page_start, page_end = pages.pages_for(start, end) or (None, None)
+    # A page without text has no place in the text, but Claude may have read its picture.
+    seen = [*(pages.pages_for(start, end) or ()), *pictures]
     passages = PassageFinder(text[start:end]).link(checked.blocks)
     markdown = to_markdown(checked.blocks)
     published = StudySummaryResponse(
@@ -205,8 +206,8 @@ def run_study(
         title=config.reading_title or document_title,
         level=config.study_level,
         checked=preset.checker is not None,
-        page_start=page_start,
-        page_end=page_end,
+        page_start=min(seen, default=None),
+        page_end=max(seen, default=None),
         unread_pages=[
             page
             for page in _unread_pages(revision["page_map_json"], start, end)

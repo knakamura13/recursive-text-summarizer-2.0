@@ -77,12 +77,16 @@ export interface InlinePart {
 	text: string;
 	strong: boolean;
 	em: boolean;
+	/** Lowered text of a formula, such as the g of k_g. */
+	sub: boolean;
 }
 
 const INLINE = /(\*\*\*|\*\*|\*|__|`)/;
+// One letter, an underscore, letters or digits: k_g, but not snake_case or a line to fill in.
+const SUBSCRIPT = /(?<=(?<![\p{L}_])\p{L})_([\p{L}\p{N}]+′?)(?!_)/u;
 
 /**
- * Bold and italic runs of one line of Markdown. A marker that is never closed
+ * Bold, italic and lowered runs of one line of Markdown. A marker that is never closed
  * is shown as written when it could be text (a lone asterisk), so no word is
  * lost whatever the model wrote.
  */
@@ -91,12 +95,13 @@ export function inlineParts(markdown: string): InlinePart[] {
 	const tokens = markdown.split(INLINE);
 	let strong = false;
 	let em = false;
-	const push = (text: string) => {
+	const add = (text: string, sub: boolean) => {
 		if (!text) return;
 		const last = parts[parts.length - 1];
-		if (last && last.strong === strong && last.em === em) last.text += text;
-		else parts.push({ text, strong, em });
+		if (last && last.strong === strong && last.em === em && last.sub === sub) last.text += text;
+		else parts.push({ text, strong, em, sub });
 	};
+	const push = (text: string) => text.split(SUBSCRIPT).forEach((piece, i) => add(piece, i % 2 === 1));
 	tokens.forEach((token, index) => {
 		const isMarker = index % 2 === 1;
 		if (!isMarker) return push(token);

@@ -6,7 +6,7 @@
 	import type { Run, StudyItem, StudyPassage, StudySummary } from '$lib/api/types';
 	import { formatCount, formatPages } from '$lib/format';
 	import type { TextRange } from '$lib/source/sourceModel';
-	import { formatCost, inlineParts, MARK_TEXT, plainInline, studyItems, studyLevelLabel } from '$lib/study';
+	import { formatCost, inlineParts, MARK_TEXT, plainInline, studyItems, studyLevelLabel, type InlinePart } from '$lib/study';
 	import ExportDialog from './ExportDialog.svelte';
 
 	interface Props {
@@ -83,9 +83,12 @@
 	}
 </script>
 
+{#snippet lowered(part: InlinePart)}{#if part.sub}<sub>{part.text}</sub>{:else}{part.text}{/if}{/snippet}
+
 {#snippet inline(markdown: string)}
-	{#each inlineParts(markdown) as part, i (i)}{#if part.strong && part.em}<strong><em>{part.text}</em></strong
-			>{:else if part.strong}<strong>{part.text}</strong>{:else if part.em}<em>{part.text}</em>{:else}{part.text}{/if}{/each}
+	{#each inlineParts(markdown) as part, i (i)}{#if part.strong && part.em}<strong><em>{@render lowered(part)}</em></strong
+			>{:else if part.strong}<strong>{@render lowered(part)}</strong>{:else if part.em}<em>{@render lowered(part)}</em
+			>{:else}{@render lowered(part)}{/if}{/each}
 {/snippet}
 
 {#snippet markNote(item: StudyItem)}

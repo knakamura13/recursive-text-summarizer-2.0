@@ -170,6 +170,17 @@ def test_pages_with_formulas_are_sent_as_pictures(client, monkeypatch, tmp_path)
     assert (summary["pictured_pages"], summary["unread_pages"]) == ([2, 3], [])
 
 
+def test_the_pages_of_a_summary_include_a_scan_without_text(client, monkeypatch, tmp_path) -> None:
+    pages = [{"page": 1, "start": 0, "end": 5}, {"page": 2, "start": 5, "end": 5, "blank": True}]
+    original = page_pdf(tmp_path, LETTERS, LETTERS)
+    document = seed_document("Ships", pages=pages, original=original)
+    whole = {"reading_start": None, "reading_end": None, "reading_title": ""}
+    run_id, _ = run(monkeypatch, document, Claude([]), **whole)
+
+    summary = study(client, run_id)
+    assert (summary["page_start"], summary["page_end"]) == (1, 2)
+
+
 def test_a_reading_of_plain_text_is_sent_without_pictures(client, document, monkeypatch) -> None:
     claude = Claude([])
     run_id, _ = run(monkeypatch, document, claude)

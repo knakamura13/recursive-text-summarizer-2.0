@@ -254,7 +254,7 @@
 				{/if}
 			</dl>
 			{#if preflight.page_pictures}
-				<p class="muted">Claude also sees a picture of each page whose formulas or figures are missing from the text.</p>
+				<p class="muted">Claude also sees a picture of each page that is a scan or whose formulas or figures are missing from the text.</p>
 			{/if}
 			{#each preflight.warnings as warning (warning.code)}
 				<p class="warning">{warning.message}</p>

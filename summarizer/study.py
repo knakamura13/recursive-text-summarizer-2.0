@@ -125,6 +125,7 @@ _WRITE_PICTURES = """
 Pictures: before the reading stand pictures of some of its pages ({names}). The text of these pages has lost something: a formula is missing or garbled, a figure is absent, or the page is a scan. Read each picture and use it like the text.
 - Take formulas, symbols, exponents and signs from the pictures, not from the text. Give every formula that is defined, named, numbered or used again, with what each symbol stands for and when it holds.
 - Write a formula on one line in plain characters, for example v² = v₀² + 2a(x − x₀) or z = (x̄ − μ) / (σ / √n). Do not use LaTeX.
+- Write a subscript that has no small character of its own with an underscore, and a space after it, for example k_g ΔT or r_max − r. Never run it into the letter, because kg reads as kilogram.
 - Say what each figure, chart or diagram shows: what is drawn or plotted, the values or trend to remember, and the point it makes.
 - A picture shows its whole page. Leave out what belongs to another section than the reading.
 """

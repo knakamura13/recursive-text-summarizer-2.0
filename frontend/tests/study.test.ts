@@ -4,7 +4,7 @@ import { formatCost, inlineParts, pagesReading, plainInline, sectionLabel, secti
 
 const marked = (markdown: string) =>
 	inlineParts(markdown)
-		.map(({ text, strong, em }) => `${strong ? 'B' : ''}${em ? 'I' : ''}[${text}]`)
+		.map(({ text, strong, em, sub }) => `${strong ? 'B' : ''}${em ? 'I' : ''}${sub ? 'S' : ''}[${text}]`)
 		.join('');
 
 describe('inlineParts', () => {
@@ -16,6 +16,8 @@ describe('inlineParts', () => {
 		['Area is 2 * 3 * 4', '[Area is 2 * 3 * 4]'],
 		['A lone * stays', '[A lone * stays]'],
 		['snake_case <b>tags</b>', '[snake_case <b>tags</b>]'],
+		['2k_g ΔT, **v_PS′** and r_max', '[2k]S[g][ ΔT, ]B[v]BS[PS′][ and r]S[max]'],
+		['A field n_ or max_tokens', '[A field n_ or max_tokens]'],
 		['', '']
 	])('reads %s', (markdown, expected) => expect(marked(markdown)).toBe(expected));
 
