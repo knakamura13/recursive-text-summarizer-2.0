@@ -42,3 +42,26 @@ Two chapters, three Runs each, through the web app:
 - Local study summaries. They need thinking turned on and carry no marks.
 - Repair of damaged letters, formulas and mixed columns in the import.
 - Hosting and sign-in.
+
+## Results, 2026-12-28
+
+Both parts of the pass rule are met. Six Runs with the Balanced setting went through the web app.
+
+| | Chapter 1 | Chapter 2 | Needed |
+|---|---|---|---|
+| Reading | 9,355 words | 15,281 words | |
+| Summary | 3,681 to 3,836 words | 5,360 to 5,897 words | |
+| Exam, mean of three | 97.8 | 96.6 | 95 |
+| Exam, lowest Run | 97.1 | 95.2 | |
+| "Must" questions, mean | 98 | 98 | 95 |
+| Imprecise or wrong sentences | 7 in 11,252 words | 3 in 16,917 words | |
+| Cost of a Run | $0.22 to $0.24 | $0.32 to $0.34 | |
+| Time of a Run | 78 to 94 s | 102 to 110 s | |
+
+**Links:** 57 of 60 sampled sentences opened the right passage, which is exactly the number needed.
+
+**Marks:** the check set 8 marks. The grader agreed with 4 of them and found 6 more sentences without a mark. Nine of these ten sentences drop a condition, such as "often". One gives a wrong label to two techniques. No sentence was removed in the six Runs.
+
+**How it was run:** the app sent its requests to a stand-in for the Claude API, which passed them to Sonnet 5.6 through `claude -p`. The app's own request code ran, but no request has reached the real API yet. The costs are the list price of the tokens used.
+
+**Grading:** the exams were written and frozen before the summaries. Sonnet 5.5 answered from the summary alone. Opus 5.6 graded under blind codes and judged the links.
