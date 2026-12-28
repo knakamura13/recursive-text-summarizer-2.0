@@ -39,6 +39,7 @@ from functools import cached_property, lru_cache
 from typing import Any, Literal
 
 from summarizer.audit import MAX_HEADING_LEVEL
+from summarizer.study_text import Block, Item, ListEntry, to_markdown
 from summarizer.verification import split_draft_spans
 from summarizer_web.config import load_paths
 from summarizer_web.db.connection import get_database
@@ -59,10 +60,12 @@ from summarizer_web.models.api import (
     SegmentRef,
     SummaryCitation,
     SummaryHeading,
+    StudySummaryResponse,
     SummarySentence,
     UnresolvedSentence,
 )
 from summarizer_web.services.documents_service import attachment_disposition, canonical_text
+from summarizer_web.worker.study import SUMMARY_FILE as STUDY_FILE
 from summarizer_web.worker.projections import (
     PageMap,
     max_event_id,
@@ -669,10 +672,88 @@ def get_final_summary(run_id: str) -> FinalSummaryResponse:
     return _final_summary(_RunContext.load(run_id))
 
 
+def get_study_summary(run_id: str) -> StudySummaryResponse:
+    """The published study summary, not available until the Run completes."""
+    return _study_summary(_RunContext.load(run_id))
+
+
+def _study_summary(context: _RunContext) -> StudySummaryResponse:
+    if context.run["state"] != "completed":
+        return StudySummaryResponse(available=False)
+    try:
+        return StudySummaryResponse.model_validate_json(
+            (context.run_dir / STUDY_FILE).read_text(encoding="utf-8")
+        )
+    except (OSError, ValueError):
+        return StudySummaryResponse(available=False)
+
+
+def _export_study(
+    context: _RunContext, study: StudySummaryResponse, export_format: ExportFormat, title: str
+) -> SummaryExport:
+    """txt is the summary as written, md adds the marks and page numbers, json is the record."""
+    if export_format == "json":
+        return SummaryExport(
+            (context.run_dir / STUDY_FILE).read_bytes(), "application/json", f"{title}-summary.json"
+        )
+    if export_format == "txt":
+        content = (context.run_dir / "summary.txt").read_bytes()
+        return SummaryExport(content, "text/plain; charset=utf-8", f"{title}-summary.txt")
+    return SummaryExport(
+        study_markdown(study).encode("utf-8"),
+        "text/markdown; charset=utf-8",
+        f"{title}-summary.md",
+    )
+
+
+def study_markdown(study: StudySummaryResponse) -> str:
+    """The summary with a numbered note for each doubtful sentence."""
+    blocks = [
+        Block(
+            block.kind,
+            tuple(Item(item.n, item.text, tuple(item.cells)) for item in block.items),
+            block.level,
+            tuple(block.header),
+            tuple(
+                ListEntry(
+                    entry.depth,
+                    entry.marker,
+                    tuple(Item(item.n, item.text) for item in entry.items),
+                )
+                for entry in block.entries
+            ),
+        )
+        for block in study.blocks
+    ]
+    marked = [
+        item
+        for block in study.blocks
+        for item in (*block.items, *(item for entry in block.entries for item in entry.items))
+        if item.mark is not None
+    ]
+    suffix = {item.n: f" [check {number}]" for number, item in enumerate(marked, 1)}
+    text = to_markdown(blocks, suffix)
+    if not study.checked:
+        text += "\n*Nothing checked these sentences against the reading.*\n"
+    if not marked:
+        return text
+    notes = []
+    for number, item in enumerate(marked, 1):
+        page = item.passages[0].page_start if item.passages else None
+        where = f" (page {page})" if page is not None else ""
+        notes.append(f"{number}. {item.mark.reading_says or 'Look this up in the reading.'}{where}")
+    return f"{text}\n## Look these up in the reading\n\n" + "\n".join(notes) + "\n"
+
+
 def export_summary(run_id: str, export_format: ExportFormat) -> SummaryExport:
     """The published summary as a file: txt verbatim, md with footnoted evidence, json = audit."""
     context = _RunContext.load(run_id)
     title = _filename_title(context.run["document_title"])
+    if context.config.strategy == "study":
+        study = _study_summary(context)
+        if not study.available:
+            raise _export_unavailable("This Run has no published summary to export.")
+        return _export_study(context, study, export_format, title)
     if export_format == "json":
         audit_path = context.run_dir / "audit.json"
         if context.run["state"] in _ACTIVE_STATES or not audit_path.is_file():

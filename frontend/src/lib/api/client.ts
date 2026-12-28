@@ -12,6 +12,7 @@
 // once when the server rejects it as csrf_invalid.
 import type {
 	Activity,
+	AnthropicStatus,
 	DocumentCreated,
 	DocumentDetail,
 	DocumentSummary,
@@ -23,6 +24,7 @@ import type {
 	OllamaModel,
 	LlamaCppHealth,
 	OpenRouterStatus,
+	OutlineSection,
 	Preflight,
 	Run,
 	RunConfig,
@@ -32,6 +34,8 @@ import type {
 	SettingsUpdate,
 	SourcePage,
 	SourceSlice,
+	StudyRunConfig,
+	StudySummary,
 	Tree
 } from './types';
 
@@ -310,6 +314,7 @@ export const api = {
 		request<LlamaCppHealth>(
 			host === undefined ? '/llamacpp/health' : `/llamacpp/health?host=${encodeURIComponent(host)}`
 		),
+	anthropicStatus: (): Promise<AnthropicStatus> => request<AnthropicStatus>('/anthropic/health'),
 	openrouterStatus: (): Promise<OpenRouterStatus> =>
 		request<OpenRouterStatus>('/openrouter/health'),
 
@@ -346,15 +351,19 @@ export const api = {
 		return (await request<{ pages: SourcePage[] }>(route('documents', id, 'pages'), { signal }))
 			.pages;
 	},
+	async getOutline(id: string, signal?: AbortSignal): Promise<OutlineSection[]> {
+		return (await request<{ sections: OutlineSection[] }>(route('documents', id, 'outline'), { signal }))
+			.sections;
+	},
 	originalUrl: (id: string): string => `${API_BASE}${route('documents', id, 'original')}`,
 
-	preflight: (documentId: string, config: RunConfig, signal?: AbortSignal): Promise<Preflight> =>
+	preflight: (documentId: string, config: RunConfig | StudyRunConfig, signal?: AbortSignal): Promise<Preflight> =>
 		request<Preflight>('/preflight', {
 			method: 'POST',
 			body: { document_id: documentId, config },
 			signal
 		}),
-	createRun: (documentId: string, config: RunConfig, idempotencyKey: string): Promise<Run> =>
+	createRun: (documentId: string, config: RunConfig | StudyRunConfig, idempotencyKey: string): Promise<Run> =>
 		request<Run>('/runs', {
 			method: 'POST',
 			body: { document_id: documentId, config },
@@ -385,6 +394,8 @@ export const api = {
 	},
 	getSummary: (runId: string, signal?: AbortSignal): Promise<FinalSummary> =>
 		request<FinalSummary>(route('runs', runId, 'summary'), { signal }),
+	getStudy: (runId: string, signal?: AbortSignal): Promise<StudySummary> =>
+		request<StudySummary>(route('runs', runId, 'study'), { signal }),
 	getSections: (runId: string, signal?: AbortSignal): Promise<RunSections> =>
 		request<RunSections>(route('runs', runId, 'sections'), { signal }),
 	exportUrl: (runId: string, format: ExportFormat): string =>

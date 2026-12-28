@@ -7,6 +7,7 @@ from summarizer_web.models.api import (
     NodeTreeResponse,
     RunSectionsResponse,
     SegmentListResponse,
+    StudySummaryResponse,
 )
 from summarizer_web.services.run_views_service import (
     get_final_summary,
@@ -14,6 +15,7 @@ from summarizer_web.services.run_views_service import (
     get_node_tree,
     get_sections,
     get_segments,
+    get_study_summary,
 )
 
 router = APIRouter(tags=["run views"])
@@ -47,6 +49,11 @@ def run_segments(run_id: str) -> SegmentListResponse:
 )
 def run_summary(run_id: str) -> FinalSummaryResponse:
     return get_final_summary(run_id)
+
+
+@router.get("/runs/{run_id}/study", response_model=StudySummaryResponse, responses=_RUN_NOT_FOUND)
+def run_study_summary(run_id: str) -> StudySummaryResponse:
+    return get_study_summary(run_id)
 
 
 @router.get(

@@ -1,6 +1,7 @@
 // Pure helpers that turn a Run's progress snapshot into what the status panel shows.
 import { formatCount, formatPages, formatRelativeTime, runStateLabel, stageLabel } from '$lib/format';
 import { PROVIDER_LABEL } from '$lib/runConfig';
+import { studyLevelLabel } from '$lib/study';
 import type {
 	CurrentItem,
 	Run,
@@ -22,6 +23,15 @@ export const STAGE_ORDER: readonly StageName[] = [
 	'verifying',
 	'publishing'
 ];
+
+/** The stages of a study Run, which writes and checks the summary in single requests. */
+const STUDY_STAGES: readonly StageName[] = ['preparing', 'writing', 'verifying', 'publishing'];
+
+/** The stages a Run of this configuration goes through. The Speed setting checks nothing. */
+export function stagesOf(config: RunConfig): readonly StageName[] {
+	if (config.strategy !== 'study') return STAGE_ORDER;
+	return config.study_level === 'speed' ? STUDY_STAGES.filter((stage) => stage !== 'verifying') : STUDY_STAGES;
+}
 
 /** One model call plus up to two re-asks with the validation error (D12). */
 export const MAX_ITEM_TRIES = 3;
@@ -45,7 +55,8 @@ export function liveEta(eta: number | null, receivedAt: number, now: number, liv
 export const STRATEGY_LABEL: Record<StrategyName, string> = {
 	auto: 'Automatic',
 	direct: 'Direct',
-	hierarchical: 'Hierarchical'
+	hierarchical: 'Hierarchical',
+	study: 'Study summary'
 };
 
 export function strategyLabel(strategy: string): string {
@@ -82,9 +93,9 @@ const ENDED_TEXT: Partial<Record<RunState, string>> = {
  * shows no stage as active: the stage its Attempt ended in reads "stopped here" (or failed,
  * interrupted), and a completed Run's stages that never ran read as skipped.
  */
-export function stageRows(progress: RunProgress | null, runState?: RunState): StageRow[] {
+export function stageRows(progress: RunProgress | null, runState?: RunState, stages = STAGE_ORDER): StageRow[] {
 	const byStage = new Map((progress?.stages ?? []).map((row) => [row.stage, row]));
-	return STAGE_ORDER.map((stage) => {
+	return stages.map((stage) => {
 		const row = byStage.get(stage);
 		const state = row?.state ?? 'pending';
 		const notes: string[] = [];
@@ -95,6 +106,7 @@ export function stageRows(progress: RunProgress | null, runState?: RunState): St
 			case 'preparing':
 				if (row?.detail === 'direct') notes.push('Strategy: Direct (one pass over the whole Document)');
 				else if (row?.detail === 'hierarchical') notes.push('Strategy: Hierarchical (segments, then merges)');
+				else if (row?.detail === 'study') notes.push('Claude reads the chosen text in one request');
 				else if (row?.detail) notes.push(row.detail);
 				break;
 			case 'summarizing': {
@@ -172,6 +184,10 @@ export function reaskNote(item: CurrentItem): string | null {
 
 /** One-line description of a Run configuration for the Runs list. */
 export function describeConfig(config: RunConfig): string {
+	if (config.strategy === 'study') {
+		const reading = config.reading_title || 'the whole Document';
+		return `Study summary of ${reading}, ${studyLevelLabel(config.study_level)} setting, by ${PROVIDER_LABEL.anthropic}`;
+	}
 	const provider = PROVIDER_LABEL[config.provider] ?? config.provider;
 	const parts = [
 		`${config.model || 'no model'} on ${provider}`,

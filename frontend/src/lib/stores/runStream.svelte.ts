@@ -4,7 +4,7 @@
 // `applyRunEvents` reducer. Runs that are not active never change, so they are fetched once.
 import { untrack } from 'svelte';
 import { api, errorMessage, isAbortError } from '$lib/api/client';
-import type { FinalSummary, NodesEvent, Run, RunProgress, RunState, Tree, TreeNode } from '$lib/api/types';
+import type { FinalSummary, NodesEvent, Run, RunProgress, RunState, StudySummary, Tree, TreeNode } from '$lib/api/types';
 import { activity } from '$lib/stores/activity.svelte';
 import { toasts } from '$lib/stores/toasts.svelte';
 import { affectsStructure, buildChildrenIndex, type ChildrenIndex } from '$lib/tree/treeModel';
@@ -188,6 +188,7 @@ export class RunStream {
 	#loading = $state(true);
 	#error = $state.raw<unknown>(null);
 	#summary = $state.raw<FinalSummary | null>(null);
+	#study = $state.raw<StudySummary | null>(null);
 	#summaryLoading = $state(false);
 	#summaryError = $state.raw<unknown>(null);
 
@@ -257,6 +258,10 @@ export class RunStream {
 	get summary(): FinalSummary | null {
 		return this.#summary;
 	}
+	/** The summary of a study Run, which has no FinalSummary. */
+	get study(): StudySummary | null {
+		return this.#study;
+	}
 	get summaryLoading(): boolean {
 		return this.#summaryLoading;
 	}
@@ -283,8 +288,14 @@ export class RunStream {
 		this.#summaryLoading = true;
 		this.#summaryError = null;
 		try {
-			const summary = await api.getSummary(this.runId, this.#controller.signal);
-			if (!this.#destroyed) this.#summary = summary;
+			const signal = this.#controller.signal;
+			if (this.run?.config.strategy === 'study') {
+				const study = await api.getStudy(this.runId, signal);
+				if (!this.#destroyed) this.#study = study;
+			} else {
+				const summary = await api.getSummary(this.runId, signal);
+				if (!this.#destroyed) this.#summary = summary;
+			}
 		} catch (error) {
 			if (!isAbortError(error) && !this.#destroyed) this.#summaryError = error;
 		} finally {
@@ -371,7 +382,7 @@ export class RunStream {
 		const run = this.#snapshot.run;
 		if (run === null) return;
 		if (previous !== null && isActiveRunState(previous) && !isActiveRunState(run.state)) void this.#refreshRun();
-		if (run.state === 'completed' && this.#summary === null && !this.#summaryLoading) void this.loadSummary();
+		if (run.state === 'completed' && this.#summary === null && this.#study === null && !this.#summaryLoading) void this.loadSummary();
 		this.#options.onStateChange?.(run, previous);
 	}
 }

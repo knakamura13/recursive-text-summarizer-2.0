@@ -641,6 +641,8 @@ class ProgressTracker:
         self._timers: dict[str, _KindTimer] = {kind: _KindTimer() for kind in CALL_KINDS}
         self._verifying_started = 0
         self._verifying_mark = 0
+        # Set for a study summary, whose few long calls give no pace to measure.
+        self.expected_seconds: float | None = None
 
     @property
     def stage(self) -> str | None:
@@ -920,12 +922,16 @@ class ProgressTracker:
                 pace.kind: pace.call_seconds / pace.calls for pace in paces if pace.calls
             },
         )
+        elapsed = elapsed_since(self.started_at)
+        if self.expected_seconds is not None:
+            eta = max(0.0, self.expected_seconds - (elapsed or 0.0))
+            basis = "Estimated from the length of the reading."
         current = sorted(self._current.values(), key=lambda item: item.started_at or "")
         return RunProgress(
             cursor=cursor,
             attempt_number=self.attempt_number,
             started_at=self.started_at,
-            elapsed_seconds=elapsed_since(self.started_at),
+            elapsed_seconds=elapsed,
             stage=self._stage,
             stages=stages,
             leaves=leaves,

@@ -7,9 +7,10 @@
 	import Tabs, { tabId, tabPanelId } from '$lib/components/common/Tabs.svelte';
 	import { toasts } from '$lib/stores/toasts.svelte';
 
-	let { open = $bindable(false), runId }: { open?: boolean; runId: string } = $props();
+	let { open = $bindable(false), runId, study = false }: { open?: boolean; runId: string; study?: boolean } = $props();
 
-	const FORMATS: { id: ExportFormat; label: string; hint: string }[] = [
+	type Format = { id: ExportFormat; label: string; hint: string };
+	const PROSE_FORMATS: Format[] = [
 		{ id: 'txt', label: 'Text', hint: 'The summary as plain text.' },
 		{
 			id: 'md',
@@ -18,6 +19,12 @@
 		},
 		{ id: 'json', label: 'Audit JSON', hint: 'Every step, claim, and verdict behind the summary.' }
 	];
+	const STUDY_FORMATS: Format[] = [
+		{ id: 'txt', label: 'Text', hint: 'The summary alone, with its headings, lists and tables in Markdown.' },
+		{ id: 'md', label: 'Markdown', hint: 'The summary with its marks, and a list of what to look up in the reading.' },
+		{ id: 'json', label: 'JSON', hint: 'Every sentence with its mark and its passages.' }
+	];
+	const FORMATS = $derived(study ? STUDY_FORMATS : PROSE_FORMATS);
 
 	let format = $state<ExportFormat>('md');
 	let content = $state<string | null>(null);

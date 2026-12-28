@@ -19,7 +19,8 @@ export interface NumberLimit {
 export const PROVIDER_LABEL: Record<ProviderName, string> = {
 	ollama: 'Ollama',
 	llamacpp: 'llama.cpp',
-	openrouter: 'OpenRouter'
+	openrouter: 'OpenRouter',
+	anthropic: 'Claude'
 };
 
 export const RUN_CONFIG_LIMITS = {

@@ -23,7 +23,8 @@
 	import RunStatus from './RunStatus.svelte';
 	import RunStrip from './RunStrip.svelte';
 	import SourceViewer from './SourceViewer.svelte';
-	import StartRunForm from './StartRunForm.svelte';
+	import StartRun from './StartRun.svelte';
+	import StudyView from './StudyView.svelte';
 	import SummaryView from './SummaryView.svelte';
 	import TreeView from './TreeView.svelte';
 
@@ -114,6 +115,8 @@
 	const selectedRunId = $derived(runParam === 'new' ? null : (runParam ?? runs?.[0]?.run_id ?? null));
 
 	let stream = $state.raw<RunStream | null>(null);
+	/** The open sentence of a study summary, kept while another tab is shown. */
+	let studySelected = $state<number | null>(null);
 	let stopPending = $state(false);
 	let resumingRunId = $state<string | null>(null);
 
@@ -128,6 +131,7 @@
 			stream = null;
 			return;
 		}
+		studySelected = null;
 		const created = new RunStream(id, { onStateChange: onRunState });
 		stream = created;
 		stopPending = false;
@@ -195,10 +199,13 @@
 	}
 
 	// --- Tabs ----------------------------------------------------------------------------------
+	/** A study Run writes the summary in one request, so it has no tree. */
+	const isStudy = $derived(stream?.run?.config.strategy === 'study');
 	const defaultTab = $derived<Tab>(stream?.run?.state === 'completed' ? 'summary' : 'status');
 	const currentTab = $derived.by((): Tab => {
 		const tab = tabParam ?? defaultTab;
 		// Wider layouts show the Source in the side pane, not as a tab.
+		if (isStudy && tab === 'tree') return defaultTab;
 		return !phone && tab === 'source' ? defaultTab : tab;
 	});
 	const failedNodes = $derived.by(() => {
@@ -208,7 +215,7 @@
 	});
 	const tabItems = $derived.by((): TabItem[] => {
 		const order: Tab[] = phone ? ['summary', 'status', 'tree', 'source', 'runs'] : ['summary', 'status', 'tree', 'runs'];
-		return order.map((id) => ({
+		return order.filter((id) => id !== 'tree' || !isStudy).map((id) => ({
 			id,
 			label: TAB_LABELS[id],
 			badge:
@@ -277,13 +284,16 @@
 		target: TextRange | readonly TextRange[],
 		label: string,
 		tone: SourceFocus['tone'],
-		openSource = true
+		openSource = true,
+		/** The passage to scroll to; the earliest one unless given. */
+		first?: TextRange
 	) {
 		const ranges = 'start' in target ? null : target;
-		const range = ranges ? ranges.reduce((first, item) => (item.start < first.start ? item : first)) : (target as TextRange);
+		const range = first ?? (ranges ? ranges.reduce((first, item) => (item.start < first.start ? item : first)) : (target as TextRange));
 		focusKey += 1;
 		sourceFocus = ranges ? { range, ranges, label, tone, key: focusKey } : { range, label, tone, key: focusKey };
-		if (phone && openSource) setQuery({ tab: 'source' });
+		// A new history entry, so Back returns to the summary.
+		if (phone && openSource) setQuery({ tab: 'source' }, true);
 	}
 
 	/** Escape closes node detail, unless a dialog or a text field has the key. */
@@ -429,8 +439,9 @@
 						{#if currentTab === 'status'}
 							<div class="stack">
 								{#if startMode}
-									<StartRunForm
+									<StartRun
 										{doc}
+										{pages}
 										onstarted={onStarted}
 										oncancel={runs && runs.length > 0 ? () => setQuery({ run: null }) : undefined}
 									/>
@@ -457,7 +468,18 @@
 							</div>
 						{:else if currentTab === 'summary'}
 							<div class="stack">
-								{#if stream?.run}
+								{#if stream?.run && isStudy}
+									<StudyView
+										run={stream.run}
+										summary={stream.study}
+										loading={stream.summaryLoading}
+										error={stream.summaryError}
+										onretry={() => stream?.loadSummary()}
+										onshow={(passages, label) => showInSource(passages, label, 'quote', true, passages[0])}
+										showOnSelect={!phone}
+										bind:selected={studySelected}
+									/>
+								{:else if stream?.run}
 									<SummaryView
 										run={stream.run}
 										summary={stream.summary}
@@ -647,6 +669,8 @@
 	}
 
 	.panel {
+		/* Keeps the hidden text of its content inside its own scroll area. */
+		position: relative;
 		flex: 1;
 		min-height: 0;
 		overflow-y: auto;

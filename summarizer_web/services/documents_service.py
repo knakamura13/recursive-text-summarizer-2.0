@@ -33,6 +33,8 @@ from summarizer_web.ingestion.common import Extraction, ImportFailure
 from summarizer_web.ingestion.detect import SUPPORTED_EXTENSIONS, detect_format
 from summarizer_web.ingestion.extract import assemble, build_report, count_words, preview_text
 from summarizer_web.models.api import (
+    OutlineResponse,
+    OutlineSection,
     DocumentCreatedResponse,
     DocumentDetailResponse,
     DocumentListResponse,
@@ -45,6 +47,7 @@ from summarizer_web.models.api import (
     SourcePagesResponse,
     SourceSliceResponse,
 )
+from summarizer_web.worker.projections import PageMap
 from summarizer_web.worker.imports import (
     QUEUED_PROGRESS_JSON,
     get_import_manager,
@@ -277,6 +280,50 @@ def get_source_slice(document_id: str, offset: int, limit: int) -> SourceSliceRe
 
 def get_source_pages(document_id: str) -> SourcePagesResponse:
     return SourcePagesResponse(pages=revision_pages(_ready_revision(document_id)))
+
+
+def get_outline(document_id: str) -> OutlineResponse:
+    """The Document's headings with the text each one covers, empty without an outline."""
+    revision = _ready_revision(document_id)
+    try:
+        entries = json.loads(revision["outline_json"] or "[]")
+    except ValueError:
+        entries = []
+    text = canonical_text(revision["canonical_path"])
+    pages = PageMap.from_json(revision["page_map_json"])
+    headings = [
+        entry
+        for entry in entries
+        if isinstance(entry, dict)
+        and isinstance(entry.get("title"), str)
+        and type(entry.get("level")) is int
+        and type(entry.get("start")) is int
+        and 0 <= entry["start"] < len(text)
+    ]
+    headings.sort(key=lambda entry: entry["start"])
+    sections = []
+    for index, entry in enumerate(headings):
+        end = next(
+            (
+                later["start"]
+                for later in headings[index + 1 :]
+                if later["level"] <= entry["level"] and later["start"] > entry["start"]
+            ),
+            len(text),
+        )
+        span = pages.pages_for(entry["start"], end) or (None, None)
+        sections.append(
+            OutlineSection(
+                title=entry["title"],
+                level=entry["level"],
+                start=entry["start"],
+                end=end,
+                page_start=span[0],
+                page_end=span[1],
+                word_count=len(text[entry["start"] : end].split()),
+            )
+        )
+    return OutlineResponse(sections=sections)
 
 
 @dataclass(frozen=True)

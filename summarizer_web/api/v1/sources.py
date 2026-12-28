@@ -1,10 +1,11 @@
 from fastapi import APIRouter, Query
 from fastapi.responses import FileResponse
 
-from summarizer_web.models.api import SourcePagesResponse, SourceSliceResponse
+from summarizer_web.models.api import OutlineResponse, SourcePagesResponse, SourceSliceResponse
 from summarizer_web.services.documents_service import (
     attachment_disposition,
     get_original,
+    get_outline,
     get_source_pages,
     get_source_slice,
 )
@@ -24,6 +25,11 @@ def source_slice(
 @router.get("/{document_id}/pages", response_model=SourcePagesResponse)
 def source_pages(document_id: str) -> SourcePagesResponse:
     return get_source_pages(document_id)
+
+
+@router.get("/{document_id}/outline", response_model=OutlineResponse)
+def source_outline(document_id: str) -> OutlineResponse:
+    return get_outline(document_id)
 
 
 @router.get("/{document_id}/original", response_class=FileResponse)

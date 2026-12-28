@@ -11,6 +11,7 @@ from typing import Any, Literal
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from summarizer.config import is_model_identity, normalize_openrouter_upstream
+from summarizer.study import PRESETS, MarkLabel, StudyLevel
 
 
 class ApiModel(BaseModel):
@@ -74,6 +75,13 @@ class LlamaCppHealthResponse(ApiModel):
     context_length: int | None = None
 
 
+class AnthropicStatusResponse(ApiModel):
+    """Whether the server has a Claude API key. The key itself is never reported."""
+
+    key_set: bool
+    message: str
+
+
 class OpenRouterStatusResponse(ApiModel):
     """Whether the server can reach OpenRouter. The key itself is never reported."""
 
@@ -83,13 +91,18 @@ class OpenRouterStatusResponse(ApiModel):
 
 # --- Run configuration and settings -----------------------------------------
 
-StrategyName = Literal["auto", "direct", "hierarchical"]
-SelectedStrategy = Literal["direct", "hierarchical"]
+PipelineStrategyName = Literal["auto", "direct", "hierarchical"]
+# `study` writes a study summary with Claude (summarizer/study.py). The others
+# are strategies of the pipeline.
+StrategyName = Literal["auto", "direct", "hierarchical", "study"]
+SelectedStrategy = Literal["direct", "hierarchical", "study"]
 # The web app runs Ollama (the default, so stored Runs are unchanged), a
 # llama-server (llama.cpp) or OpenRouter. The OpenRouter key is read from the
 # server's environment and is never part of a Run configuration, a setting or a
 # response.
-ProviderChoice = Literal["ollama", "llamacpp", "openrouter"]
+PipelineProviderChoice = Literal["ollama", "llamacpp", "openrouter"]
+# `anthropic` belongs to the study strategy alone, and its key is read the same way.
+ProviderChoice = Literal["ollama", "llamacpp", "openrouter", "anthropic"]
 
 
 class RunConfig(ApiModel):
@@ -120,6 +133,26 @@ class RunConfig(ApiModel):
     # Summarize by section when the document has headings: each section gets
     # its own verified prose beside the final summary. Costs extra requests.
     preserve_sections: bool = False
+    # Study summaries only: the setting, which decides the model, and the part
+    # of the Document to read as code points (end exclusive). Null reads it all.
+    study_level: StudyLevel = "balanced"
+    reading_start: int | None = Field(None, ge=0)
+    reading_end: int | None = Field(None, ge=1)
+    reading_title: str = Field("", max_length=300)
+
+    @model_validator(mode="after")
+    def _study_is_whole(self) -> RunConfig:
+        if (self.strategy == "study") != (self.provider == "anthropic"):
+            raise ValueError("the study strategy and the anthropic provider need each other")
+        if self.strategy == "study":
+            self.model = PRESETS[self.study_level].writer
+        elif self.reading_start is not None or self.reading_end is not None:
+            raise ValueError("only a study summary can read a part of the Document")
+        if (self.reading_start is None) != (self.reading_end is None):
+            raise ValueError("reading_start and reading_end must be set together")
+        if self.reading_start is not None and self.reading_start >= (self.reading_end or 0):
+            raise ValueError("reading_start must be before reading_end")
+        return self
 
     @field_validator("openrouter_upstream")
     @classmethod
@@ -166,11 +199,11 @@ class RunConfigPatch(ApiModel):
     """Partial update of the default run configuration; omitted fields keep
     their stored values."""
 
-    provider: ProviderChoice | None = None
+    provider: PipelineProviderChoice | None = None
     model: str | None = None
     openrouter_upstream: str | None = None
     target_words: int | None = Field(None, ge=25, le=5000)
-    strategy: StrategyName | None = None
+    strategy: PipelineStrategyName | None = None
     verify: bool | None = None
     max_repair_passes: int | None = Field(None, ge=0, le=5)
     citations: bool | None = None
@@ -312,6 +345,23 @@ class SourcePagesResponse(ApiModel):
     pages: list[SourcePage]
 
 
+class OutlineSection(ApiModel):
+    """A heading of the Document and the text up to the next heading of its
+    level or a higher one, subsections included (end exclusive)."""
+
+    title: str
+    level: int
+    start: int
+    end: int
+    page_start: int | None = None
+    page_end: int | None = None
+    word_count: int
+
+
+class OutlineResponse(ApiModel):
+    sections: list[OutlineSection]
+
+
 # --- Preflight and runs -------------------------------------------------------
 
 
@@ -335,6 +385,10 @@ class PreflightResponse(ApiModel):
     # Seconds the Run would take at the pace earlier Runs of this provider and
     # model measured; None before any such Run.
     estimated_seconds: float | None = None
+    # Study summaries: the words to read and to expect, and the list price.
+    reading_words: int | None = None
+    estimated_summary_words: int | None = None
+    estimated_cost_usd: float | None = None
     model_installed: bool | None = None
     errors: list[Notice] = Field(default_factory=list)
     warnings: list[Notice] = Field(default_factory=list)
@@ -648,6 +702,76 @@ class FinalSummaryResponse(ApiModel):
     notices: list[Notice] = Field(default_factory=list)
     verification_state: Literal["not_run", "in_progress", "completed", "failed"] = "not_run"
     publication: Literal["editorial", "verified_subset", "content_unit_fallback"] | None = None
+
+
+# --- Study summary ------------------------------------------------------------
+
+
+class StudyPassage(ApiModel):
+    """A place in the Document's text, and its words as they were read."""
+
+    quote: str
+    start: int
+    end: int
+    page_start: int | None = None
+    page_end: int | None = None
+
+
+class StudyMark(ApiModel):
+    """Why the check doubts an item, and what the reading says instead."""
+
+    label: MarkLabel
+    reading_says: str = ""
+
+
+class StudyItem(ApiModel):
+    """One heading, sentence or table row, as inline Markdown. `cells` is set
+    for a table row. The first passage is the best one."""
+
+    n: int
+    text: str
+    cells: list[str] = Field(default_factory=list)
+    mark: StudyMark | None = None
+    passages: list[StudyPassage] = Field(default_factory=list)
+
+
+class StudyListEntry(ApiModel):
+    depth: int
+    marker: str
+    items: list[StudyItem]
+
+
+class StudyBlock(ApiModel):
+    kind: Literal["heading", "paragraph", "list", "table"]
+    level: int = 0
+    items: list[StudyItem] = Field(default_factory=list)
+    header: list[str] = Field(default_factory=list)
+    entries: list[StudyListEntry] = Field(default_factory=list)
+
+
+class StudyRemoved(ApiModel):
+    text: str
+    mark: StudyMark
+
+
+class StudySummaryResponse(ApiModel):
+    """A published study summary. `checked` is false when no check was asked
+    for, so a sentence without a mark then says nothing about its accuracy."""
+
+    available: bool
+    title: str = ""
+    level: StudyLevel | None = None
+    checked: bool = False
+    page_start: int | None = None
+    page_end: int | None = None
+    # Pages of the reading that held no readable text, so the summary misses them.
+    unread_pages: list[int] = Field(default_factory=list)
+    reading_words: int = 0
+    word_count: int = 0
+    blocks: list[StudyBlock] = Field(default_factory=list)
+    removed: list[StudyRemoved] = Field(default_factory=list)
+    models: list[str] = Field(default_factory=list)
+    cost_usd: float | None = None
 
 
 # --- Section publications -----------------------------------------------------

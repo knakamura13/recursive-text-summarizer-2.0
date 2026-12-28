@@ -21,6 +21,7 @@ import { setTimeout as sleep } from 'node:timers/promises';
 import type { Page, Route } from '@playwright/test';
 import type {
 	Activity,
+	AnthropicStatus,
 	DocumentDetail,
 	FinalSummary,
 	NodeDetail,
@@ -28,6 +29,7 @@ import type {
 	OllamaModel,
 	LlamaCppHealth,
 	OpenRouterStatus,
+	OutlineSection,
 	Preflight,
 	Run,
 	RunConfig,
@@ -36,6 +38,7 @@ import type {
 	SegmentRef,
 	Settings,
 	SourcePage,
+	StudySummary,
 	TreeNode
 } from '../../src/lib/api/types';
 
@@ -88,6 +91,10 @@ export interface MockSeed {
 	ollama?: OllamaHealth;
 	llamacpp?: LlamaCppHealth;
 	openrouter?: OpenRouterStatus;
+	/** No key unless given, so the start form opens on the prose summary. */
+	anthropic?: AnthropicStatus;
+	outlines?: Record<string, OutlineSection[]>;
+	studies?: Record<string, StudySummary>;
 	runs?: Run[];
 	trees?: Record<string, TreeNode[]>;
 	/** Keyed `${runId}/${nodeId}`. */
@@ -126,6 +133,10 @@ export function defaultRunConfig(overrides: Partial<RunConfig> = {}): RunConfig 
 		strict_numbers: false,
 		strict_names: false,
 		preserve_sections: false,
+		study_level: 'balanced',
+		reading_start: null,
+		reading_end: null,
+		reading_title: '',
 		...overrides
 	};
 }
@@ -434,6 +445,9 @@ export class MockApi {
 	ollama: OllamaHealth;
 	llamacpp: LlamaCppHealth;
 	openrouter: OpenRouterStatus;
+	anthropic: AnthropicStatus;
+	outlines: Record<string, OutlineSection[]>;
+	studies: Record<string, StudySummary>;
 	runs: Run[];
 	trees: Record<string, TreeNode[]>;
 	nodes: Record<string, NodeDetail>;
@@ -475,6 +489,9 @@ export class MockApi {
 			key_set: true,
 			message: 'An OpenRouter API key is set.'
 		};
+		this.anthropic = seed.anthropic ?? { key_set: false, message: 'The server has no Claude API key.' };
+		this.outlines = seed.outlines ?? {};
+		this.studies = seed.studies ?? {};
 		this.runs = seed.runs ?? [];
 		this.trees = seed.trees ?? {};
 		this.nodes = seed.nodes ?? {};
@@ -681,6 +698,7 @@ export class MockApi {
 			],
 
 			['GET', '/ollama/health', () => ({ json: { ...this.ollama, host: this.settings.ollama_host } })],
+			['GET', '/anthropic/health', () => ({ json: this.anthropic })],
 			['GET', '/openrouter/health', () => ({ json: this.openrouter })],
 			[
 				'GET',
@@ -820,6 +838,13 @@ export class MockApi {
 						}
 					};
 				}
+			],
+			['GET', '/documents/:id/outline', ({ params }) => ({ json: { sections: this.outlines[params.id] ?? [] } })],
+			[
+				'GET',
+				'/runs/:id/study',
+				({ params }) =>
+					this.studies[params.id] ? { json: this.studies[params.id] } : apiError(404, 'run_not_found', 'Run not found.')
 			],
 			['GET', '/documents/:id/pages', ({ params }) => ({ json: { pages: this.pages[params.id] ?? [] } })],
 			[

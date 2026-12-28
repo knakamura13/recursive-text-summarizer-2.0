@@ -33,8 +33,14 @@ from summarizer_web.models.api import (
     RunProgress,
     RunResponse,
     RunState,
+    SelectedStrategy,
+    StrategyName,
 )
-from summarizer_web.services.documents_service import latest_revision, list_importing_documents
+from summarizer_web.services.documents_service import (
+    canonical_text,
+    latest_revision,
+    list_importing_documents,
+)
 from summarizer_web.services.events_service import (
     checkpoint_manifest_path,
     end_attempt,
@@ -43,7 +49,7 @@ from summarizer_web.services.events_service import (
     record_run_state,
     run_directory,
 )
-from summarizer_web.services import openrouter_service
+from summarizer_web.services import anthropic_service, openrouter_service
 from summarizer_web.services.progress_service import (
     ACTIVE_RUN_STATES,
     earlier_attempts_seconds,
@@ -52,12 +58,14 @@ from summarizer_web.services.progress_service import (
     read_progress,
 )
 from summarizer_web.worker.projections import tree_items
+from summarizer_web.worker.study import reading_problem
 from summarizer_web.worker.supervisor import get_supervisor
 
 RESUMABLE_STATES = frozenset({"stopped", "failed", "interrupted"})
 STOPPABLE_STATES = frozenset({"queued", "running"})
 _RUN_STATES = frozenset(get_args(RunState))
-_STRATEGIES = frozenset({"auto", "direct", "hierarchical"})
+_STRATEGIES = frozenset(get_args(StrategyName))
+_SELECTED_STRATEGIES = frozenset(get_args(SelectedStrategy))
 
 _RUN_SELECT = """
     SELECT r.*, d.title AS document_title,
@@ -130,7 +138,7 @@ def _to_response(
         state=state,
         requested_strategy=config.strategy if config.strategy in _STRATEGIES else "auto",
         selected_strategy=(
-            row["selected_strategy"] if row["selected_strategy"] in ("direct", "hierarchical") else None
+            row["selected_strategy"] if row["selected_strategy"] in _SELECTED_STRATEGIES else None
         ),
         config=config,
         origin=origin,
@@ -327,6 +335,8 @@ def _validate_config(config: RunConfig) -> None:
         raise ApiError(400, "model_required", "Choose a model before starting a Run.")
     if config.provider == "openrouter" and not openrouter_service.key_is_set():
         raise ApiError(409, "openrouter_key_missing", openrouter_service.key_problem_message())
+    if config.provider == "anthropic" and not anthropic_service.key_is_set():
+        raise ApiError(409, "anthropic_key_missing", anthropic_service.KEY_MISSING_MESSAGE)
     window = config.context_window
     if window is not None and config.max_output_tokens >= window:
         raise ApiError(
@@ -377,6 +387,10 @@ def create_run(payload: CreateRunRequest, idempotency_key: str | None) -> tuple[
             message,
             details={"document_id": payload.document_id, "import_state": document["import_state"]},
         )
+    if payload.config.strategy == "study":
+        problem = reading_problem(payload.config, canonical_text(revision["canonical_path"]))
+        if problem is not None:
+            raise ApiError(422, "invalid_request", problem)
     now = now_iso()
     with db.transaction() as connection:
         # Checked again under the write lock: two submissions may race.
