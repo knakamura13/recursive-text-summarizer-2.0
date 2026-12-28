@@ -237,13 +237,13 @@ test('a tab switch keeps the open sentence, and Back returns to it', async ({ pa
 		header: [],
 		entries: []
 	}));
-	const last = { ...STUDY.blocks[2], entries: [{ depth: 0, marker: '-', items: [item(500, 'The very last one.', { passages: [KEEPER] })] }] };
+	const last = { ...STUDY.blocks[2], entries: [{ depth: 0, marker: '-', items: [item(500, 'The very last one.', { passages: [KEEPER], mark: { label: 'wrong' as const, reading_says: '' } })] }] };
 	await openSummary(page, { ...STUDY, blocks: [...STUDY.blocks, ...filler, last] });
 	const sentence = page.getByRole('button', { name: 'The very last one.' });
 	await sentence.click();
 	await expect(page.getByTestId('study-panel')).toBeInViewport();
 	if (layoutOf(page) === 'phone') {
-		await page.getByTestId('study-panel').getByRole('button').first().click();
+		await page.getByTestId('study-panel').getByTitle('Show this passage in the source text').click();
 		await expect(page.getByRole('tab', { name: 'Source' })).toHaveAttribute('aria-selected', 'true');
 		await page.goBack();
 	} else {
