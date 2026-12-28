@@ -40,7 +40,7 @@ Two chapters, three Runs each, through the web app:
 ## Left out
 
 - Local study summaries. They need thinking turned on and carry no marks.
-- Repair of damaged letters, formulas and mixed columns in the import.
+- Repair of damaged letters and mixed columns in the import, done later in [the import repair](2026-12-28-import-repair.md). Formulas and figures are still left out.
 - Hosting and sign-in.
 
 ## Results, 2026-12-28
