@@ -17,6 +17,7 @@ describe('inlineParts', () => {
 		['A lone * stays', '[A lone * stays]'],
 		['snake_case <b>tags</b>', '[snake_case <b>tags</b>]'],
 		['2k_g ΔT, **v_PS′** and r_max', '[2k]S[g][ ΔT, ]B[v]BS[PS′][ and r]S[max]'],
+		['r_c² and x_iⁿ', '[r]S[c][² and x]S[i][ⁿ]'],
 		['A field n_ or max_tokens', '[A field n_ or max_tokens]'],
 		['', '']
 	])('reads %s', (markdown, expected) => expect(marked(markdown)).toBe(expected));

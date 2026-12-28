@@ -423,6 +423,11 @@
 		text-underline-offset: 0.22em;
 	}
 
+	/* A lowered letter must not push the lines of a paragraph apart. */
+	sub {
+		font-size: 0.75em;
+		line-height: 0;
+	}
 	.flag {
 		display: inline-block;
 		min-width: 1.1em;

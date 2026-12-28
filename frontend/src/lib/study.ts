@@ -82,8 +82,8 @@ export interface InlinePart {
 }
 
 const INLINE = /(\*\*\*|\*\*|\*|__|`)/;
-// One letter, an underscore, letters or digits: k_g, but not snake_case or a line to fill in.
-const SUBSCRIPT = /(?<=(?<![\p{L}_])\p{L})_([\p{L}\p{N}]+′?)(?!_)/u;
+// One letter, an underscore, letters or digits: k_g, but not snake_case. The power of r_c² stays up.
+const SUBSCRIPT = /(?<=(?<![\p{L}_])\p{L})_([\p{Lu}\p{Ll}\p{Lo}\p{Nd}]+′?)(?!_)/u;
 
 /**
  * Bold, italic and lowered runs of one line of Markdown. A marker that is never closed
