@@ -186,6 +186,22 @@ def test_speed_writes_with_haiku_and_says_nothing_was_checked(
     assert state == "completed"
     assert [r.model for r in claude.requests] == [HAIKU]
     assert study(client, run_id)["checked"] is False
+    markdown = client.get(f"/api/v1/runs/{run_id}/export/md").text
+    assert "Nothing checked these sentences" in markdown
+
+
+def test_time_left_comes_from_the_length_of_the_reading(client, document, monkeypatch) -> None:
+    class Watched(Claude):
+        def generate(self, request: GenerationRequest) -> GenerationResult:
+            active = client.get("/api/v1/activity").json()["active_run"]
+            seen.append(active["progress"]["eta_seconds"])
+            return super().generate(request)
+
+    seen: list[float | None] = []
+    run(monkeypatch, document, Watched([]))
+
+    # A short reading: about 10 s of writing and 25 s of checking.
+    assert len(seen) == 2 and all(eta is not None and 25 < eta <= 36 for eta in seen)
 
 
 def test_resume_does_not_write_the_draft_again(client, document, monkeypatch) -> None:

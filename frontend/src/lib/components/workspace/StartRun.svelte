@@ -40,6 +40,12 @@
 		if (anthropic.keySet !== null) return anthropic.keySet ? 'study' : 'prose';
 		return anthropic.error ? 'prose' : null;
 	});
+
+	const seen = $state({ study: false, prose: false });
+	function choose(id: Kind) {
+		if (kind !== null) seen[kind] = true;
+		chosen = id;
+	}
 </script>
 
 <section class="start" aria-labelledby="start-run-title">
@@ -58,11 +64,13 @@
 	{#if kind === null}
 		<Spinner label="Loading the choices" />
 	{:else}
-		<ChoiceCards legend="Kind of summary" name="summary-kind" options={KINDS} value={kind} onchange={(id) => (chosen = id)} />
-		{#if kind === 'study'}
-			<StartStudyForm {doc} {pages} {onstarted} />
-		{:else}
-			<StartRunForm {doc} {onstarted} />
+		<ChoiceCards legend="Kind of summary" name="summary-kind" options={KINDS} value={kind} onchange={choose} />
+		<!-- A form that was opened stays, so a look at the other kind loses no choices. -->
+		{#if kind === 'study' || seen.study}
+			<div hidden={kind !== 'study'}><StartStudyForm {doc} {pages} {onstarted} /></div>
+		{/if}
+		{#if kind === 'prose' || seen.prose}
+			<div hidden={kind !== 'prose'}><StartRunForm {doc} {onstarted} /></div>
 		{/if}
 	{/if}
 </section>

@@ -229,6 +229,56 @@ test('a table row opens its passage, and removed sentences are listed', async ({
 	await expect(page.getByText('It was painted green.')).toBeVisible();
 });
 
+test('a tab switch keeps the open sentence, and Back returns to it', async ({ page }) => {
+	const filler = Array.from({ length: 60 }, (_, n) => ({
+		kind: 'paragraph' as const,
+		level: 0,
+		items: [item(100 + n, `Filler sentence ${n}.`)],
+		header: [],
+		entries: []
+	}));
+	const last = { ...STUDY.blocks[2], entries: [{ depth: 0, marker: '-', items: [item(500, 'The very last one.', { passages: [KEEPER] })] }] };
+	await openSummary(page, { ...STUDY, blocks: [...STUDY.blocks, ...filler, last] });
+	const sentence = page.getByRole('button', { name: 'The very last one.' });
+	await sentence.click();
+	await expect(page.getByTestId('study-panel')).toBeInViewport();
+	if (layoutOf(page) === 'phone') {
+		await page.getByTestId('study-panel').getByRole('button').first().click();
+		await expect(page.getByRole('tab', { name: 'Source' })).toHaveAttribute('aria-selected', 'true');
+		await page.goBack();
+	} else {
+		await page.getByRole('tab', { name: 'Status' }).click();
+		await page.getByRole('tab', { name: 'Summary' }).click();
+	}
+	await expect(sentence).toBeInViewport();
+	await expect(page.getByTestId('study-panel')).toBeVisible();
+	// The hidden text of the marks must not make the page itself taller than the window.
+	expect(await page.evaluate(() => document.documentElement.scrollHeight - window.innerHeight)).toBeLessThanOrEqual(1);
+});
+
+test('words in a table stay whole', async ({ page }) => {
+	const words = ['Supportive', 'Unconditional', 'Reinforcement', 'Conditioning', 'Psychodynamic'];
+	await openSummary(page, {
+		...STUDY,
+		blocks: [
+			{ kind: 'table', level: 0, header: words, items: [item(1, words.join(' '), { cells: words })], entries: [] }
+		]
+	});
+	const heights = await page.locator('td').evaluateAll((cells) => cells.map((cell) => cell.getBoundingClientRect().height));
+	expect(Math.max(...heights)).toBeLessThan(70);
+	expect(await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)).toBeLessThanOrEqual(0);
+});
+
+test('a look at the prose form keeps the choices of the study form', async ({ page }) => {
+	await MockApi.install(page, seed());
+	await page.goto(`/documents/${DOC}`);
+	await page.getByRole('radio', { name: 'Quality' }).check();
+	await page.getByRole('radio', { name: 'Prose summary' }).check();
+	await expect(page.getByRole('button', { name: 'Write the summary' })).toBeHidden();
+	await page.getByRole('radio', { name: 'Study summary' }).check();
+	await expect(page.getByRole('radio', { name: 'Quality' })).toBeChecked();
+});
+
 test('an unchecked summary says so', async ({ page }) => {
 	await openSummary(page, { ...STUDY, level: 'speed', checked: false, removed: [] });
 	await expect(page.getByText('Nothing checked these sentences')).toBeVisible();

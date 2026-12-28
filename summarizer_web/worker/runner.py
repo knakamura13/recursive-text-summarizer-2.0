@@ -84,7 +84,7 @@ from summarizer_web.services.progress_service import (
     now_iso,
 )
 from summarizer_web.services.settings_service import get_settings
-from summarizer_web.worker.study import run_study
+from summarizer_web.worker.study import expected_seconds, run_study
 from summarizer_web.worker.projections import (
     TREE_KINDS,
     NodeLabeler,
@@ -829,6 +829,7 @@ def run_job(run_id: str) -> str | None:
                 "SELECT title FROM documents WHERE document_id = ?", (run["document_id"],)
             )
             title = document["title"] if document is not None else ""
+            tracker.expected_seconds = expected_seconds(config, revision)
             run_study(run_dir, config, revision, title, provider, recorder.on_stage)
         else:
             result = _execute(run_id, run_dir, config, revision, host, observer, recorder)

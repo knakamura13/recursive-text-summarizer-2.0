@@ -23,6 +23,7 @@ from summarizer.study import (
     Mark,
     check_summary,
     cost_usd,
+    estimate,
     write_summary,
 )
 from summarizer.study_links import Passage, PassageFinder
@@ -120,6 +121,11 @@ class _State:
         if not costs or None in costs:
             return None
         return round(sum(cost or 0 for cost in costs), 4)
+
+
+def expected_seconds(config: RunConfig, revision) -> float:
+    reading = reading_text(config, Path(revision["canonical_path"]).read_text(encoding="utf-8"))
+    return estimate(config.study_level, len(reading), len(reading.split())).seconds
 
 
 def run_study(

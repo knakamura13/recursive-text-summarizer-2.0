@@ -37,8 +37,10 @@ export function sectionReading(section: OutlineSection): Reading {
 
 /** The text of pages `first` to `last`, or null when no such range has text. */
 export function pagesReading(pages: readonly SourcePage[], first: number, last: number): Reading | null {
+	const numbers = pages.map((page) => page.page);
+	const known = [first, last].every((page) => Number.isInteger(page) && page >= 1 && page <= Math.max(...numbers));
 	const chosen = pages.filter((page) => page.page >= first && page.page <= last);
-	if (chosen.length === 0 || first > last) return null;
+	if (!known || chosen.length === 0) return null;
 	const start = Math.min(...chosen.map((page) => page.start));
 	const end = Math.max(...chosen.map((page) => page.end));
 	if (start >= end) return null;

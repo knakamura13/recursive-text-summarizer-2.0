@@ -245,7 +245,7 @@
 			<dl>
 				<div><dt>Reading</dt><dd>{formatCount(preflight.reading_words ?? 0)} words</dd></div>
 				<div><dt>Summary</dt><dd>about {formatCount(preflight.estimated_summary_words ?? 0)} words</dd></div>
-				<div><dt>Cost</dt><dd data-testid="study-cost">about {formatCost(preflight.estimated_cost_usd)}</dd></div>
+				<div><dt>Cost</dt><dd data-testid="study-cost">{preflight.estimated_cost_usd < 0.01 ? '' : 'about '}{formatCost(preflight.estimated_cost_usd)}</dd></div>
 				{#if preflight.estimated_seconds != null}
 					<div><dt>Time</dt><dd>{formatEta(preflight.estimated_seconds).replace(/ left$/, '')}</dd></div>
 				{/if}

@@ -733,6 +733,8 @@ def study_markdown(study: StudySummaryResponse) -> str:
     ]
     suffix = {item.n: f" [check {number}]" for number, item in enumerate(marked, 1)}
     text = to_markdown(blocks, suffix)
+    if not study.checked:
+        text += "\n*Nothing checked these sentences against the reading.*\n"
     if not marked:
         return text
     notes = []

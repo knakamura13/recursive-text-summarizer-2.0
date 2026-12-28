@@ -36,6 +36,9 @@ describe('the part to read', () => {
 	it.each([
 		['the wrong way round', 3, 1],
 		['outside the Document', 7, 9],
+		['past its end', 3, 9],
+		['before its start', 0, 1],
+		['in halves', 1.5, 3],
 		['without any text', 2, 2]
 	])('refuses pages %s', (_name, first, last) => expect(pagesReading(pages, first, last)).toBeNull());
 

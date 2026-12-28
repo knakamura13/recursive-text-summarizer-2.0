@@ -25,7 +25,13 @@ export const STAGE_ORDER: readonly StageName[] = [
 ];
 
 /** The stages of a study Run, which writes and checks the summary in single requests. */
-export const STUDY_STAGES: readonly StageName[] = ['preparing', 'writing', 'verifying', 'publishing'];
+const STUDY_STAGES: readonly StageName[] = ['preparing', 'writing', 'verifying', 'publishing'];
+
+/** The stages a Run of this configuration goes through. The Speed setting checks nothing. */
+export function stagesOf(config: RunConfig): readonly StageName[] {
+	if (config.strategy !== 'study') return STAGE_ORDER;
+	return config.study_level === 'speed' ? STUDY_STAGES.filter((stage) => stage !== 'verifying') : STUDY_STAGES;
+}
 
 /** One model call plus up to two re-asks with the validation error (D12). */
 export const MAX_ITEM_TRIES = 3;

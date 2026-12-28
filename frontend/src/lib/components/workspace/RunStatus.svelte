@@ -18,7 +18,7 @@
 		reaskNote,
 		stageRows,
 		STAGE_ORDER,
-		STUDY_STAGES,
+		stagesOf,
 		totalSeconds
 	} from './runDisplay';
 
@@ -40,7 +40,7 @@
 	const elapsed = $derived(liveElapsed(progress?.elapsed_seconds ?? null, progressAt, now, live && run.state !== 'queued'));
 	const total = $derived(totalSeconds(progress, elapsed));
 	const eta = $derived(run.state === 'running' ? liveEta(progress?.eta_seconds ?? null, progressAt, now, true) : null);
-	const rows = $derived(stageRows(progress, run.state, run.config.strategy === 'study' ? STUDY_STAGES : STAGE_ORDER));
+	const rows = $derived(stageRows(progress, run.state, stagesOf(run.config)));
 	const bar = $derived(live ? activeStageBar(progress) : null);
 	const items = $derived(live ? (progress?.current_items ?? []) : []);
 	const failureStage = $derived(

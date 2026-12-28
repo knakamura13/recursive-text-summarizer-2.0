@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { onMount, tick } from 'svelte';
 	import EmptyState from '$lib/components/common/EmptyState.svelte';
 	import ErrorBanner from '$lib/components/common/ErrorBanner.svelte';
 	import Spinner from '$lib/components/common/Spinner.svelte';
@@ -18,11 +19,12 @@
 		onshow: (passages: readonly TextRange[], label: string) => void;
 		/** Also highlight an item's passages when it is selected (Source visible beside). */
 		showOnSelect: boolean;
+		/** Number of the open item, so that its place survives a switch of tabs. */
+		selected?: number | null;
 	}
 
-	let { run, summary, loading, error, onretry, onshow, showOnSelect }: Props = $props();
+	let { run, summary, loading, error, onretry, onshow, showOnSelect, selected = $bindable(null) }: Props = $props();
 
-	let selected = $state<number | null>(null);
 	let exportOpen = $state(false);
 
 	const items = $derived(studyItems(summary?.blocks ?? []));
@@ -47,8 +49,20 @@
 
 	function select(item: StudyItem) {
 		selected = selected === item.n ? null : item.n;
-		if (selected !== null && showOnSelect) show(item);
+		if (selected === null) return;
+		if (showOnSelect) show(item);
+		void reveal(null, 'nearest');
 	}
+
+	/** Brings an item, or the open panel, into view. */
+	async function reveal(n: number | null, block: ScrollLogicalPosition) {
+		await tick();
+		document.getElementById(n === null ? 'study-panel' : `study-item-${n}`)?.scrollIntoView({ block });
+	}
+
+	onMount(() => {
+		if (selected !== null) void reveal(selected, 'center');
+	});
 
 	function onItemKey(event: KeyboardEvent, item: StudyItem) {
 		if (event.key !== 'Enter' && event.key !== ' ') return;
@@ -61,7 +75,7 @@
 		const next = marked.find((item) => selected !== null && item.n > selected) ?? marked[0];
 		selected = next.n;
 		if (showOnSelect) show(next);
-		document.getElementById(`study-item-${next.n}`)?.scrollIntoView({ block: 'center' });
+		void reveal(next.n, 'center');
 	}
 </script>
 
@@ -90,11 +104,14 @@
 {/snippet}
 
 {#snippet panel(item: StudyItem)}
-	<div class="panel" data-testid="study-panel">
+	<div class="panel" id="study-panel" data-testid="study-panel">
 		{#if item.mark}
 			<p class="why">{MARK_TEXT[item.mark.label]}</p>
 			{#if item.mark.reading_says}
 				<p class="says"><span>The check noted:</span> {item.mark.reading_says}</p>
+			{/if}
+			{#if marked.length > 1}
+				<button type="button" class="button small next" title="Go to the next doubtful sentence" onclick={nextMarked}>Next mark</button>
 			{/if}
 		{/if}
 		{#if item.passages.length > 0}
@@ -136,11 +153,14 @@
 {:else if summary}
 	<article class="study" aria-label="Study summary">
 		<div class="toolbar">
+			<div class="about">
+			<h3 class="title">{summary.title.charAt(0).toUpperCase() + summary.title.slice(1)}</h3>
 			<p class="facts">
 				{formatCount(summary.word_count)} words from {formatCount(summary.reading_words)}{pageRange ? `, ${pageRange}` : ''}. {studyLevelLabel(
 					summary.level
 				)} setting{summary.cost_usd !== null ? `, ${formatCost(summary.cost_usd)}` : ''}.
 			</p>
+			</div>
 			<button title="Preview, copy or download the summary" type="button" class="button small" onclick={() => (exportOpen = true)}
 				>Copy or export…</button
 			>
@@ -169,7 +189,6 @@
 		{/if}
 
 		<div class="text">
-			{#if summary.title}<h3 class="title">{summary.title}</h3>{/if}
 			{#each summary.blocks as block, b (b)}
 				{#if block.kind === 'heading'}
 					<svelte:element this={`h${Math.min(6, 4 + block.level - topLevel)}`} class="heading">
@@ -177,16 +196,17 @@
 					</svelte:element>
 					{#each block.items as item (item.n)}{#if item.n === selected && item.mark}{@render panel(item)}{/if}{/each}
 				{:else if block.kind === 'paragraph'}
-					<p>{#each block.items as item (item.n)}{@render sentence(item)}{/each}</p>
-					{#each block.items as item (item.n)}{#if item.n === selected}{@render panel(item)}{/if}{/each}
+					<!-- Not a <p>, because the panel opens between its sentences. -->
+					<div class="paragraph">
+						{#each block.items as item (item.n)}{@render sentence(item)}{#if item.n === selected}{@render panel(item)}{/if}{/each}
+					</div>
 				{:else if block.kind === 'list'}
 					<ul class="list">
 						{#each block.entries as entry, e (e)}
 							<li style:--depth={entry.depth}>
 								<span class="bullet">{bullet(entry.marker)}</span>
 								<div class="entry">
-									{#each entry.items as item (item.n)}{@render sentence(item)}{/each}
-									{#each entry.items as item (item.n)}{#if item.n === selected}{@render panel(item)}{/if}{/each}
+									{#each entry.items as item (item.n)}{@render sentence(item)}{#if item.n === selected}{@render panel(item)}{/if}{/each}
 								</div>
 							</li>
 						{/each}
@@ -296,11 +316,21 @@
 		line-height: 1.65;
 	}
 
-	.text p {
+	.about {
+		flex: 1 1 16rem;
+		min-width: 0;
+	}
+
+	.paragraph {
 		margin: 0 0 var(--space-4);
 	}
 
-	.title,
+	.title {
+		margin: 0 0 var(--space-1);
+		font-size: 1rem;
+		overflow-wrap: anywhere;
+	}
+
 	.heading {
 		margin: var(--space-6) 0 var(--space-3);
 		font-family: var(--font-serif);
@@ -309,9 +339,8 @@
 		overflow-wrap: anywhere;
 	}
 
-	.title {
+	.heading:first-child {
 		margin-top: 0;
-		font-size: 1.625rem;
 	}
 
 	h4.heading {
@@ -416,6 +445,10 @@
 		list-style: none;
 	}
 
+	.next {
+		align-self: flex-start;
+	}
+
 	.why {
 		font-weight: 600;
 		color: var(--color-amber-strong);
@@ -478,6 +511,8 @@
 		border-collapse: collapse;
 		font-size: 1rem;
 		line-height: 1.5;
+		/* Whole words set the width of a column, and a wide table scrolls. */
+		overflow-wrap: normal;
 	}
 
 	th,
@@ -495,6 +530,7 @@
 
 	.open {
 		width: 1%;
+		white-space: nowrap;
 	}
 
 	tr.marked > td:first-child {
@@ -507,6 +543,7 @@
 
 	.panel-cell .panel {
 		margin: 0;
+		overflow-wrap: anywhere;
 	}
 
 	.removed {

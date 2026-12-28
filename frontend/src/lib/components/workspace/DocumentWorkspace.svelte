@@ -115,6 +115,8 @@
 	const selectedRunId = $derived(runParam === 'new' ? null : (runParam ?? runs?.[0]?.run_id ?? null));
 
 	let stream = $state.raw<RunStream | null>(null);
+	/** The open sentence of a study summary, kept while another tab is shown. */
+	let studySelected = $state<number | null>(null);
 	let stopPending = $state(false);
 	let resumingRunId = $state<string | null>(null);
 
@@ -129,6 +131,7 @@
 			stream = null;
 			return;
 		}
+		studySelected = null;
 		const created = new RunStream(id, { onStateChange: onRunState });
 		stream = created;
 		stopPending = false;
@@ -289,7 +292,8 @@
 		const range = first ?? (ranges ? ranges.reduce((first, item) => (item.start < first.start ? item : first)) : (target as TextRange));
 		focusKey += 1;
 		sourceFocus = ranges ? { range, ranges, label, tone, key: focusKey } : { range, label, tone, key: focusKey };
-		if (phone && openSource) setQuery({ tab: 'source' });
+		// A new history entry, so Back returns to the summary.
+		if (phone && openSource) setQuery({ tab: 'source' }, true);
 	}
 
 	/** Escape closes node detail, unless a dialog or a text field has the key. */
@@ -473,6 +477,7 @@
 										onretry={() => stream?.loadSummary()}
 										onshow={(passages, label) => showInSource(passages, label, 'quote', true, passages[0])}
 										showOnSelect={!phone}
+										bind:selected={studySelected}
 									/>
 								{:else if stream?.run}
 									<SummaryView
@@ -664,6 +669,8 @@
 	}
 
 	.panel {
+		/* Keeps the hidden text of its content inside its own scroll area. */
+		position: relative;
 		flex: 1;
 		min-height: 0;
 		overflow-y: auto;
