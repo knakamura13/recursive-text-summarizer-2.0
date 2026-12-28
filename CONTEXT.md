@@ -50,6 +50,10 @@ _Avoid_: Classic summary, normal summary
 The part of a Document that a study summary covers: all of it, one section, or a range of pages.
 _Avoid_: Chapter, selection
 
+**Page picture**:
+A picture of a whole page that Claude gets with the reading, because the text of the page lost a formula or a figure, or the page is a scan.
+_Avoid_: Screenshot, page image
+
 **Mark**:
 A sign on a sentence of a study summary that the check found doubtful, with the reason.
 _Avoid_: Flag, warning

@@ -17,11 +17,13 @@ from summarizer.providers.base import (
     ProviderAuthenticationError,
     ProviderConnectionError,
 )
-from summarizer.study import HAIKU, SONNET
+from summarizer.study import HAIKU, PICTURE_TOKENS, SONNET
 from summarizer_web.db.connection import get_database
 from summarizer_web.models.api import RunConfig
 from summarizer_web.services import runs_service
 from summarizer_web.services.events_service import start_attempt
+from summarizer_web.worker import study as study_worker
+from tests.support.page_pdf import LETTERS, page_pdf
 from tests.support.web_runs import seed_document, seed_run
 from tests.support.web_views import csrf_headers, web_client
 
@@ -151,6 +153,63 @@ def test_unread_pages_at_the_edges_are_named(client, monkeypatch) -> None:
     assert study(client, run_id)["unread_pages"] == [1, 3]
     run_id, _ = run(monkeypatch, document, Claude([]), **one_page)
     assert study(client, run_id)["unread_pages"] == []
+
+
+def test_pages_with_formulas_are_sent_as_pictures(client, monkeypatch, tmp_path) -> None:
+    original = page_pdf(tmp_path, LETTERS, LETTERS, LETTERS, "")
+    document = seed_document(TEXT, pages=PAGES, outline=OUTLINE, original=original)
+    claude = Claude([WRONG], [WRONG])
+    run_id, _ = run(monkeypatch, document, claude)
+
+    writer, check, second = claude.requests
+    assert [image.name for image in writer.images] == ["Page 2", "Page 3"]
+    assert writer.images == check.images == second.images
+    assert "pictures of some of its pages (Page 2, Page 3)" in writer.input_text
+    assert "(Page 2, Page 3)" in check.input_text
+    summary = study(client, run_id)
+    assert (summary["pictured_pages"], summary["unread_pages"]) == ([2, 3], [])
+
+
+def test_the_pages_of_a_summary_include_a_scan_without_text(client, monkeypatch, tmp_path) -> None:
+    pages = [{"page": 1, "start": 0, "end": 5}, {"page": 2, "start": 5, "end": 5, "blank": True}]
+    original = page_pdf(tmp_path, LETTERS, LETTERS)
+    document = seed_document("Ships", pages=pages, original=original)
+    whole = {"reading_start": None, "reading_end": None, "reading_title": ""}
+    run_id, _ = run(monkeypatch, document, Claude([]), **whole)
+
+    summary = study(client, run_id)
+    assert (summary["page_start"], summary["page_end"]) == (1, 2)
+
+
+def test_a_reading_of_plain_text_is_sent_without_pictures(client, document, monkeypatch) -> None:
+    claude = Claude([])
+    run_id, _ = run(monkeypatch, document, claude)
+
+    assert [request.images for request in claude.requests] == [(), ()]
+    assert not any("ictures" in request.input_text for request in claude.requests)
+    assert study(client, run_id)["pictured_pages"] == []
+
+
+def test_preflight_counts_and_prices_the_pictures(client, monkeypatch, tmp_path) -> None:
+    config = RunConfig(**CHAPTER_TWO).model_dump()
+
+    def check(document_id: str) -> dict:
+        body = {"document_id": document_id, "config": config}
+        return client.post("/api/v1/preflight", json=body, headers=csrf_headers(client)).json()
+
+    original = page_pdf(tmp_path, LETTERS, LETTERS, LETTERS, "")
+    plain = check(seed_document(TEXT, pages=PAGES)[0])
+    pictured_id = seed_document(TEXT, pages=PAGES, original=original)[0]
+    pictured = check(pictured_id)
+    assert (plain["page_pictures"], pictured["page_pictures"]) == (0, 2)
+    # Two pictures for the writer and the checker, at the list price.
+    dearer = pictured["estimated_cost_usd"] - plain["estimated_cost_usd"]
+    assert dearer == pytest.approx(4 * PICTURE_TOKENS * 2 / 1_000_000, abs=2e-4)
+
+    monkeypatch.setattr(study_worker, "MAX_PICTURES", 1)
+    refused = check(pictured_id)
+    assert not refused["ok"]
+    assert "This part has 2 pages with formulas" in refused["errors"][0]["message"]
 
 
 def test_page_marker_lines_are_not_sent(client, monkeypatch) -> None:

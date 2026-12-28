@@ -6,7 +6,7 @@
 	import type { Run, StudyItem, StudyPassage, StudySummary } from '$lib/api/types';
 	import { formatCount, formatPages } from '$lib/format';
 	import type { TextRange } from '$lib/source/sourceModel';
-	import { formatCost, inlineParts, MARK_TEXT, plainInline, studyItems, studyLevelLabel } from '$lib/study';
+	import { formatCost, inlineParts, MARK_TEXT, plainInline, studyItems, studyLevelLabel, type InlinePart } from '$lib/study';
 	import ExportDialog from './ExportDialog.svelte';
 
 	interface Props {
@@ -83,9 +83,12 @@
 	}
 </script>
 
+{#snippet lowered(part: InlinePart)}{#if part.sub}<sub>{part.text}</sub>{:else}{part.text}{/if}{/snippet}
+
 {#snippet inline(markdown: string)}
-	{#each inlineParts(markdown) as part, i (i)}{#if part.strong && part.em}<strong><em>{part.text}</em></strong
-			>{:else if part.strong}<strong>{part.text}</strong>{:else if part.em}<em>{part.text}</em>{:else}{part.text}{/if}{/each}
+	{#each inlineParts(markdown) as part, i (i)}{#if part.strong && part.em}<strong><em>{@render lowered(part)}</em></strong
+			>{:else if part.strong}<strong>{@render lowered(part)}</strong>{:else if part.em}<em>{@render lowered(part)}</em
+			>{:else}{@render lowered(part)}{/if}{/each}
 {/snippet}
 
 {#snippet markNote(item: StudyItem)}
@@ -162,7 +165,9 @@
 			<p class="facts">
 				{formatCount(summary.word_count)} words from {formatCount(summary.reading_words)}{pageRange ? `, ${pageRange}` : ''}. {studyLevelLabel(
 					summary.level
-				)} setting{summary.cost_usd !== null ? `, ${formatCost(summary.cost_usd)}` : ''}.
+				)} setting{summary.pictured_pages.length > 0
+					? `, with pictures of ${formatCount(summary.pictured_pages.length)} ${summary.pictured_pages.length === 1 ? 'page' : 'pages'}`
+					: ''}{summary.cost_usd !== null ? `, ${formatCost(summary.cost_usd)}` : ''}.
 			</p>
 			</div>
 			<button title="Preview, copy or download the summary" type="button" class="button small" onclick={() => (exportOpen = true)}
@@ -418,6 +423,11 @@
 		text-underline-offset: 0.22em;
 	}
 
+	/* A lowered letter must not push the lines of a paragraph apart. */
+	sub {
+		font-size: 0.75em;
+		line-height: 0;
+	}
 	.flag {
 		display: inline-block;
 		min-width: 1.1em;

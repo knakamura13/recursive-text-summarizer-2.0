@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from dataclasses import replace
 
 import anthropic
 import httpx2
@@ -17,6 +18,7 @@ from summarizer.providers.base import (
     ProviderRateLimitError,
     ProviderRequestError,
     ProviderServerError,
+    RequestImage,
 )
 
 KEY = "test-key-not-real"
@@ -87,6 +89,27 @@ def test_a_streamed_answer_keeps_its_line_breaks_and_counts_tokens(monkeypatch) 
     assert sent["system"] == "System."
     assert sent["output_config"] == {"effort": "medium"}
     assert sent["fallbacks"] == "default"
+
+
+def test_pictures_come_before_the_text_each_after_its_name(monkeypatch) -> None:
+    sent = {}
+
+    def handler(http_request):
+        sent.update(json.loads(http_request.content))
+        return httpx2.Response(200, headers={"content-type": "text/event-stream"}, content=sse())
+
+    claude = provider(monkeypatch, handler)
+    claude.generate(replace(request(), images=(RequestImage("Page 7", "image/png", b"\x89PNG"),)))
+
+    source = {"type": "base64", "media_type": "image/png", "data": "iVBORw=="}
+    assert sent["messages"][0]["content"] == [
+        {"type": "text", "text": "Page 7:"},
+        {"type": "image", "source": source},
+        {"type": "text", "text": "Prompt."},
+    ]
+
+    claude.generate(request())
+    assert sent["messages"][0]["content"] == "Prompt."
 
 
 def test_haiku_is_asked_without_a_fallback(monkeypatch) -> None:

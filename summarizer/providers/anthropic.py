@@ -11,6 +11,7 @@ needed around this adapter.
 
 from __future__ import annotations
 
+import base64
 import os
 from typing import Any
 
@@ -62,6 +63,18 @@ class AnthropicProvider:
             self._client = anthropic.Anthropic(api_key=key, max_retries=self._max_retries)
         return self._client
 
+    @staticmethod
+    def _content(request: GenerationRequest) -> str | list[dict[str, Any]]:
+        """The message: each picture after its name, then the text."""
+        if not request.images:
+            return request.input_text
+        blocks: list[dict[str, Any]] = []
+        for image in request.images:
+            data = base64.standard_b64encode(image.data).decode("ascii")
+            source = {"type": "base64", "media_type": image.media_type, "data": data}
+            blocks += [{"type": "text", "text": f"{image.name}:"}, {"type": "image", "source": source}]
+        return [*blocks, {"type": "text", "text": request.input_text}]
+
     def generate(self, request: GenerationRequest) -> GenerationResult:
         options: dict[str, Any] = {}
         if not request.model.startswith("claude-haiku"):
@@ -71,7 +84,7 @@ class AnthropicProvider:
                 model=request.model,
                 max_tokens=request.max_output_tokens or 64_000,
                 system=request.instructions,
-                messages=[{"role": "user", "content": request.input_text}],
+                messages=[{"role": "user", "content": self._content(request)}],
                 output_config={"effort": self._effort},
                 timeout=request.timeout_seconds,
                 **options,

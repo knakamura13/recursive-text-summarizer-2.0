@@ -342,7 +342,9 @@ A study summary can stand in for one chapter or article. Claude writes headings,
 
 Select a sentence to see where the reading says it. A `?` marks a doubtful sentence. The page lists each sentence that was removed because two checks found that the reading contradicts it.
 
-The chosen text is sent to Anthropic. If a safety filter declines a Sonnet request, Anthropic answers it with another Claude model, and the summary records which models answered. The key is read from the environment only. It is never stored or logged.
+The text of a PDF page often loses formulas and figures. Claude therefore gets a page picture of each page of the reading that has a formula, a figure or a scan. Each picture adds less than $0.01 to a Balanced Run, and the estimate counts them. A PNG or JPEG photo of a page is sent as well. A reading can have at most 300 such pages. Pictures inside DOCX and EPUB files are not sent.
+
+The chosen text and its page pictures are sent to Anthropic. If a safety filter declines a Sonnet request, Anthropic answers it with another Claude model, and the summary records which models answered. The key is read from the environment only. It is never stored or logged.
 
 ### Model setup for the web UI
 

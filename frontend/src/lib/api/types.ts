@@ -241,6 +241,8 @@ export interface Preflight {
 	reading_words?: number | null;
 	estimated_summary_words?: number | null;
 	estimated_cost_usd?: number | null;
+	/** Study summaries: how many pages Claude also reads as pictures. */
+	page_pictures?: number | null;
 	errors: Notice[];
 	warnings: Notice[];
 }
@@ -571,6 +573,8 @@ export interface StudySummary {
 	page_start: number | null;
 	page_end: number | null;
 	unread_pages: number[];
+	/** Pages that Claude also read as a picture, for their formulas and figures. */
+	pictured_pages: number[];
 	reading_words: number;
 	word_count: number;
 	blocks: StudyBlock[];

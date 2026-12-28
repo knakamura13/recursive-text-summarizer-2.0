@@ -37,4 +37,4 @@ An Opus grader compared the changed pages with their page images and did not kno
 
 ## Left out
 
-- Page images for the writer. Formulas, worked examples and figures that are pictures in the PDF still do not reach the summary.
+- Page images for the writer. They followed in [Page pictures](2026-12-28-page-pictures.md).

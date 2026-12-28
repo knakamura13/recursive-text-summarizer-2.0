@@ -32,6 +32,7 @@ const STUDY: StudySummary = {
 	page_start: 2,
 	page_end: 3,
 	unread_pages: [4],
+	pictured_pages: [2, 3],
 	reading_words: 900,
 	word_count: 40,
 	blocks: [
@@ -108,6 +109,7 @@ function seed(overrides: MockSeed = {}): MockSeed {
 			reading_words: 900,
 			estimated_summary_words: 360,
 			estimated_cost_usd: 0.03,
+			page_pictures: 2,
 			errors: [],
 			warnings: []
 		},
@@ -152,6 +154,7 @@ test('a section is chosen, priced and sent', async ({ page }) => {
 	await page.getByLabel('Section', { exact: true }).selectOption({ label: 'Chapter two (pp. 2–3, 900 words)' });
 	await page.getByRole('radio', { name: 'Quality' }).check();
 	await expect(page.getByTestId('study-cost')).toHaveText('about $0.03');
+	await expect(page.getByTestId('study-pictures')).toHaveText('2 pages');
 	await expect(page.getByText('is sent to Anthropic')).toBeVisible();
 	await start.click();
 

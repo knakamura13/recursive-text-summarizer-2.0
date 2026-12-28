@@ -76,7 +76,7 @@ from summarizer.providers.llamacpp import ModelNotServedError, SlotContextTooSma
 from summarizer.providers.openrouter import ContextWindowTooLargeError
 from summarizer.providers.ollama import DEFAULT_OLLAMA_CONTEXT_WINDOW
 from summarizer.segmentation import SegmentationConfig, SegmentationError, segment_document
-from summarizer.study import MEASURED_READING_WORDS, estimate
+from summarizer.study import MEASURED_READING_WORDS
 from summarizer.summaries import MAX_PROVIDER_SUMMARY_SCHEMA_JSON_BYTES
 from summarizer.tokenization import TokenCounter, estimate_notice, resolve_token_counter
 from summarizer_web.errors import ApiError
@@ -105,7 +105,7 @@ from summarizer_web.services.progress_service import (
 )
 from summarizer_web.services.settings_service import get_settings
 from summarizer_web.worker.runner import segmentation_config, strategy_config
-from summarizer_web.worker.study import reading_problem, reading_text
+from summarizer_web.worker.study import reading_problem, reading_text, study_estimate
 
 # A leaf's JSON output is capped at max_output_tokens model tokens, while the
 # byte counter the pipeline uses for Ollama charges one unit per UTF-8 byte;
@@ -155,7 +155,7 @@ def run_preflight(payload: dict[str, Any]) -> PreflightResponse:
         errors.append(_error("model_required", "Choose a model for this Run."))
     document = _ready_document(document_id, errors)
     if config is not None and config.strategy == "study":
-        return _preflight_study(config, document, errors, warnings)
+        return _preflight_study(config, document_id, document, errors, warnings)
 
     provider = config.provider if config is not None else _raw_provider(raw_config)
     if provider == "openrouter":
@@ -227,6 +227,7 @@ def run_preflight(payload: dict[str, Any]) -> PreflightResponse:
 
 def _preflight_study(
     config: RunConfig,
+    document_id: str,
     document: SourceDocument | None,
     errors: list[Notice],
     warnings: list[Notice],
@@ -237,7 +238,8 @@ def _preflight_study(
         errors.append(_error("anthropic_key_missing", anthropic_service.KEY_MISSING_MESSAGE))
     if document is None:
         return _finish(response, errors, warnings)
-    problem = reading_problem(config, document.text)
+    revision = latest_revision(document_id)
+    problem = reading_problem(config, revision, document.text)
     reading = reading_text(config, document.text)
     words = len(reading.split())
     if problem is not None:
@@ -251,7 +253,7 @@ def _preflight_study(
                 "A longer one may lose details. One chapter at a time is safer.",
             )
         )
-    guess = estimate(config.study_level, len(reading), words)
+    guess = study_estimate(config, revision, document.text)
     return _finish(
         response.model_copy(
             update={
@@ -259,6 +261,7 @@ def _preflight_study(
                 "estimated_summary_words": guess.summary_words,
                 "estimated_cost_usd": guess.cost_usd,
                 "estimated_seconds": guess.seconds,
+                "page_pictures": guess.pictures,
             }
         ),
         errors,

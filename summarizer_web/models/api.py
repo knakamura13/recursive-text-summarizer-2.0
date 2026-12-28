@@ -389,6 +389,8 @@ class PreflightResponse(ApiModel):
     reading_words: int | None = None
     estimated_summary_words: int | None = None
     estimated_cost_usd: float | None = None
+    # Study summaries: how many pages Claude also reads as pictures.
+    page_pictures: int | None = None
     model_installed: bool | None = None
     errors: list[Notice] = Field(default_factory=list)
     warnings: list[Notice] = Field(default_factory=list)
@@ -766,6 +768,8 @@ class StudySummaryResponse(ApiModel):
     page_end: int | None = None
     # Pages of the reading that held no readable text, so the summary misses them.
     unread_pages: list[int] = Field(default_factory=list)
+    # Pages that Claude also read as a picture, for their formulas and figures.
+    pictured_pages: list[int] = Field(default_factory=list)
     reading_words: int = 0
     word_count: int = 0
     blocks: list[StudyBlock] = Field(default_factory=list)
