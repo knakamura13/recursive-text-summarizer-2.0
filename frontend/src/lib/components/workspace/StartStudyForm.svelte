@@ -58,7 +58,8 @@
 
 	const kinds = $derived([
 		{ id: 'whole' as const, label: 'The whole Document', hint: 'Best for one article or one chapter.' },
-		...(sections && sections.length > 0
+		// A single section is the whole Document again, so there is nothing to pick.
+		...(sections && sections.length > 1
 			? [{ id: 'section' as const, label: 'One section', hint: 'Pick a chapter or section by its heading.' }]
 			: []),
 		...(pages.length > 1

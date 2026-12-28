@@ -88,6 +88,7 @@ function seed(overrides: MockSeed = {}): MockSeed {
 		anthropic: KEY_SET,
 		outlines: {
 			[DOC]: [
+				{ title: 'Chapter one', level: 1, start: 0, end: 45, page_start: 1, page_end: 1, word_count: 9 },
 				{ title: 'Chapter two', level: 1, start: 45, end: SOURCE.length, page_start: 2, page_end: 3, word_count: 900 }
 			]
 		},
@@ -175,6 +176,16 @@ test('pages must exist before the summary can start', async ({ page }) => {
 	await expect(page.locator('#study-reasons')).toHaveText('Enter pages from 1 to 3, the first one first.');
 	await page.getByLabel('First page').fill('2');
 	await expect(page.getByRole('button', { name: 'Write the summary' })).toBeEnabled();
+});
+
+test('a Document with one section offers its pages instead', async ({ page }) => {
+	const base = seed();
+	base.outlines![DOC] = base.outlines![DOC].slice(0, 1);
+	base.documents![0].char_count = 200_000;
+	await MockApi.install(page, base);
+	await page.goto(`/documents/${DOC}`);
+	await expect(page.getByRole('radio', { name: 'Some pages' })).toBeChecked();
+	await expect(page.getByRole('radio', { name: 'One section' })).toHaveCount(0);
 });
 
 test('without a key the prose form opens, and the study form says what is missing', async ({ page }) => {
