@@ -35,3 +35,25 @@ _Avoid_: Cancel, abort, pause
 **Resume**:
 Continuing a stopped, failed, or interrupted Run as a new Attempt that reuses its finished work.
 _Avoid_: Retry, restart
+
+### Study summaries
+
+**Study summary**:
+The result of a Run in which Claude writes headings, lists and tables that can stand in for a reading.
+_Avoid_: Study guide, notes
+
+**Prose summary**:
+The result of a Run that condenses a Document in steps to a target length.
+_Avoid_: Classic summary, normal summary
+
+**Reading**:
+The part of a Document that a study summary covers: all of it, one section, or a range of pages.
+_Avoid_: Chapter, selection
+
+**Mark**:
+A sign on a sentence of a study summary that the check found doubtful, with the reason.
+_Avoid_: Flag, warning
+
+**Passage**:
+A place in the Reading where a sentence of a study summary has its source.
+_Avoid_: Citation, evidence

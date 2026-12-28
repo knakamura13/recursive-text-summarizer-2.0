@@ -317,9 +317,36 @@ Private documents, SQLite state, cache, and run artifacts are stored outside the
 export SUMMARIZER_DATA_DIR="$HOME/.local/share/recursive-text-summarizer"
 ```
 
+### Study summaries
+
+A study summary can stand in for one chapter or article. Claude writes headings, lists and tables in one request. A second request checks every sentence against the reading.
+
+1. Create an API key in the [Claude Console](https://platform.claude.com/), in a workspace of its own.
+2. Set a monthly spend limit on that workspace. The app shows an estimate before each Run but enforces no limit.
+3. Export the key and start the server:
+
+   ```sh
+   export ANTHROPIC_API_KEY="your-api-key"
+   uvicorn summarizer_web.main:app --host 127.0.0.1 --port 8000
+   ```
+
+4. Open a Document and choose **Study summary**.
+5. Choose the whole Document, one section, or some pages. One chapter at a time works best. The limit is 60,000 words.
+6. Choose a setting:
+
+   | Setting | Model | Length | Check |
+   |---|---|---|---|
+   | Speed | Haiku 5.5 | about half of the reading | none |
+   | Balanced | Sonnet 5.6 | about 40% | Sonnet 5.6 |
+   | Quality | Sonnet 5.6 | more than half | Sonnet 5.6 |
+
+Select a sentence to see where the reading says it. A `?` marks a doubtful sentence. The page lists each sentence that was removed because two checks found that the reading contradicts it.
+
+The chosen text is sent to Anthropic. If a safety filter declines a Sonnet request, Anthropic answers it with another Claude model, and the summary records which models answered. The key is read from the environment only. It is never stored or logged.
+
 ### Model setup for the web UI
 
-The web application runs on Ollama, llama.cpp, or OpenRouter. Choose the provider in the Run form. Settings stores the default provider and model, the Ollama address, and the llama-server address. Test connection checks a typed address without saving it.
+A prose summary runs on Ollama, llama.cpp, or OpenRouter. Choose the provider in the Run form. A study summary needs a Claude key, as described in [Study summaries](#study-summaries). Settings stores the default provider and model, the Ollama address, and the llama-server address. Test connection checks a typed address without saving it.
 
 For Ollama, start the service and pull a model before the first run. The application does not pull models automatically.
 
