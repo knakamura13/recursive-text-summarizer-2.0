@@ -4,7 +4,9 @@ The text layer is read with pdfium, which spaces words set in different fonts
 by where they sit on the line. pypdf reads the bookmarks and the layout for the
 heading heuristic, and the text of a page that pdfium cannot read. A block of
 text beside the body column, such as a margin note, is moved to the end of its
-page so it does not split a sentence of the body.
+page so it does not split a sentence of the body. Columns that the layer reads
+across are put back in order (see pdf_columns), and letters that a font drops
+from its joined glyphs are restored first (see pdf_letters).
 
 A page is OCR'd (rendered whole with pypdfium2, recognized by Tesseract) when
 its text layer has fewer than SPARSE_PAGE_CHARS non-space characters. The OCR
@@ -47,6 +49,8 @@ from summarizer_web.ingestion.ocr import (
     ocr_problem_notices,
     recognize_pages,
 )
+from summarizer_web.ingestion.pdf_columns import PageChar, in_column_order
+from summarizer_web.ingestion.pdf_letters import restore_letters
 from summarizer_web.models.api import Notice
 
 # Pages larger than this (e.g. posters) are rendered below OCR_DPI.
@@ -209,7 +213,7 @@ def _bookmark_hints(reader: PdfReader, page_count: int) -> list[OutlineHint]:
     return hints
 
 
-# Layout heading heuristic (PDFs without bookmarks). Each constant is a tunable.
+# Layout heading heuristic (PDFs without bookmarks, or with ones that name nothing in the text). Each constant is a tunable.
 _SIZE_STEP = 0.5  # Sizes are bucketed to half a point so rounding noise does not split a size.
 _MIN_SIZE_RATIO = 1.1  # A line must be set at least 10% larger than body text to count as larger.
 _MAX_HEADING_CHARS = 120  # A longer line is prose, not a title.
@@ -427,6 +431,17 @@ def _cluster_sizes(sizes: set[float]) -> dict[float, float]:
     return mapping
 
 
+def _found_titles(hints: list[OutlineHint], texts: dict[int, str]) -> int:
+    """How many hints have a title that stands in the text of their page, its spacing aside."""
+    found = 0
+    for hint in hints:
+        letters = [re.escape(char) for char in spell_out_ligatures(hint.title) if not char.isspace()]
+        if letters and hint.page is not None:
+            title = r"(?<!\w)" + r"\s*".join(letters) + r"(?!\w)"
+            found += re.search(title, texts.get(hint.page, ""), re.IGNORECASE) is not None
+    return found
+
+
 def _headings_from_lines(pages: dict[int, list[_Line]]) -> list[OutlineHint]:
     """Headings from laid-out lines: larger than body text, or bold on a line of their own."""
     chars: dict[float, int] = {}
@@ -434,15 +449,22 @@ def _headings_from_lines(pages: dict[int, list[_Line]]) -> list[OutlineHint]:
     for number, lines in pages.items():
         for line in lines:
             chars[line.size] = chars.get(line.size, 0) + len(line.text)
-            placed.setdefault(_repeat_key(line.text, number), []).append((number, line.y))
+            for key in {_repeat_key(line.text, number), line.text.lower()}:
+                placed.setdefault(key, []).append((number, line.y))
     if not chars:
         return []
     body = max(chars.items(), key=lambda item: item[1])[0]
 
     def is_running(line: _Line) -> bool:
-        """The same text (page numbers aside) at the same place on several pages: a header or footer."""
-        near = {n for n, y in placed[_repeat_key(line.text, line.page)] if abs(y - line.y) <= _POSITION_TOLERANCE}
-        return len(near) >= _REPEAT_MIN_PAGES
+        """The same text at the same place on several pages: a header or footer.
+
+        The text is compared with its page number aside, and as it is: the number of a banner
+        such as "Report 35" stays the same from page to page.
+        """
+        return any(
+            len({n for n, y in placed[key] if abs(y - line.y) <= _POSITION_TOLERANCE}) >= _REPEAT_MIN_PAGES
+            for key in (_repeat_key(line.text, line.page), line.text.lower())
+        )
 
     # A running header does not count against a heading that repeats its text on the page.
     per_page: dict[int, dict[str, int]] = {}
@@ -590,14 +612,7 @@ _MIN_NOTE_LETTERS = 3  # A block with fewer letters (a page number, a hanging se
 _MAX_NOTE_SHARE = 0.5  # A block with more letters than this share of the body's is a column, and stays in place.
 
 
-@dataclass(slots=True)
-class _Char:
-    text: str
-    unmapped: bool  # The font gives the glyph no Unicode value; pdfium wrote its code.
-    box: tuple[float, float, float, float] | None  # left, bottom, right, top; None for whitespace.
-
-
-def _pdfium_chars(textpage: pdfium.PdfTextPage) -> list[_Char]:
+def _pdfium_chars(textpage: pdfium.PdfTextPage) -> list[PageChar]:
     """Each character of the page, with its loose box. pdfium inserts only spaces and line breaks.
 
     pdfium counts UTF-16 code units: a character beyond U+FFFF (a math italic letter) takes two
@@ -611,7 +626,7 @@ def _pdfium_chars(textpage: pdfium.PdfTextPage) -> list[_Char]:
     if len(codes) != count:
         codes = [pdfium_c.FPDFText_GetUnicode(textpage, index) for index in range(count)]
     rect = pdfium_c.FS_RECTF()
-    chars: list[_Char] = []
+    chars: list[PageChar] = []
     for index, code in enumerate(codes):
         unmapped = pdfium_c.FPDFText_HasUnicodeMapError(textpage, index) == 1
         following = codes[index + 1] if index + 1 < count else 0
@@ -626,11 +641,11 @@ def _pdfium_chars(textpage: pdfium.PdfTextPage) -> list[_Char]:
         box = None
         if char.strip() and pdfium_c.FPDFText_GetLooseCharBox(textpage, index, rect):
             box = (rect.left, rect.bottom, rect.right, rect.top)
-        chars.append(_Char(char, unmapped, box))
+        chars.append(PageChar(char, unmapped, box))
     return chars
 
 
-def _without_unmapped_runs(chars: list[_Char]) -> list[_Char]:
+def _without_unmapped_runs(chars: list[PageChar]) -> list[PageChar]:
     """`chars` without runs of two or more unmapped glyphs, which draw figures, not words.
 
     The pdfium counterpart of `without_glyph_names`: whitespace between unmapped glyphs belongs
@@ -659,7 +674,7 @@ def _line_count(boxes: list[tuple[float, float, float, float]], height: float) -
     return 1 + sum(1 for lower, upper in zip(bottoms, bottoms[1:]) if upper - lower > 0.5 * height)
 
 
-def _side_notes(chars: list[_Char]) -> dict[int, int]:
+def _side_notes(chars: list[PageChar]) -> dict[int, int]:
     """Block number of each character in a side note, by character index; see the constants above.
 
     Blocks are separated by vertical strips that no character on the page crosses, so a full-width
@@ -699,7 +714,7 @@ def _side_notes(chars: list[_Char]) -> dict[int, int]:
     return notes
 
 
-def _compose(chars: list[_Char], notes: dict[int, int]) -> str:
+def _compose(chars: list[PageChar], notes: dict[int, int]) -> str:
     """The page text with each side note's text after the body, one paragraph per note block.
 
     A character pdfium inserted, or whitespace, goes where the last visible character went.
@@ -730,16 +745,17 @@ def _pdfium_page_text(document: pdfium.PdfDocument, index: int) -> str:
         textpage = page.get_textpage()
         try:
             chars = _without_unmapped_runs(_pdfium_chars(textpage))
-            return _compose(chars, _side_notes(chars))
+            notes = _side_notes(chars)
+            return _compose(chars if notes else in_column_order(chars), notes)
         finally:
             textpage.close()
     finally:
         page.close()
 
 
-def _open_pdfium(path: Path) -> pdfium.PdfDocument | None:
+def _open_pdfium(source: Path | bytes) -> pdfium.PdfDocument | None:
     try:
-        return pdfium.PdfDocument(str(path))
+        return pdfium.PdfDocument(source)
     except Exception:  # pypdf reads the text layer instead.
         return None
 
@@ -754,7 +770,7 @@ def extract_pdf(path: Path, progress: ProgressCallback, tesseract: Tesseract | N
     layer: list[str] = []
     unreadable: list[int] = []
     progress("extracting", 0, page_count, unit="pages")
-    document = _open_pdfium(path)
+    document = _open_pdfium(restore_letters(reader, path) or path)
     try:
         for number in range(1, page_count + 1):
             raw: str | None = None
@@ -873,17 +889,28 @@ def extract_pdf(path: Path, progress: ProgressCallback, tesseract: Tesseract | N
                 message=f"No text on {plural(len(blank), 'page')}: {format_page_ranges(blank)}.",
             )
         )
-    if not hints:
+    # Bookmarks that mostly name nothing in the text (tags that a design program left behind)
+    # say little about the document, so the headings of the layout replace them.
+    placed = _found_titles(hints, {page.number: page.text for page in pages})
+    if 2 * placed < len(hints):
+        for number in range(1, page_count + 1):
+            try:
+                layout[number] = _collect_lines(reader, number)
+            except Exception:
+                continue
+    if layout:
         ocr_numbers = {page.number for page in pages if page.ocr}
         try:
-            hints = _reconcile_titles(
+            headings = _reconcile_titles(
                 _headings_from_lines(
                     {number: lines for number, lines in layout.items() if number not in ocr_numbers}
                 ),
                 {number: text for number, text in enumerate(layer, start=1)},
             )
         except Exception:
-            hints = []
+            headings = []
+        if len(headings) > placed:
+            hints = headings
     return Extraction(
         "pdf",
         pages=pages,
