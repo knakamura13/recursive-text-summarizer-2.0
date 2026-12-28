@@ -76,6 +76,7 @@ from summarizer.providers.llamacpp import ModelNotServedError, SlotContextTooSma
 from summarizer.providers.openrouter import ContextWindowTooLargeError
 from summarizer.providers.ollama import DEFAULT_OLLAMA_CONTEXT_WINDOW
 from summarizer.segmentation import SegmentationConfig, SegmentationError, segment_document
+from summarizer.study import MEASURED_READING_WORDS, estimate
 from summarizer.summaries import MAX_PROVIDER_SUMMARY_SCHEMA_JSON_BYTES
 from summarizer.tokenization import TokenCounter, estimate_notice, resolve_token_counter
 from summarizer_web.errors import ApiError
@@ -92,7 +93,7 @@ from summarizer_web.services.ollama_service import (
     is_installed,
     model_context_length,
 )
-from summarizer_web.services import llamacpp_service, openrouter_service
+from summarizer_web.services import anthropic_service, llamacpp_service, openrouter_service
 from summarizer_web.db.connection import get_database
 from summarizer_web.services.progress_service import (
     DEFAULT_CLAIMS_PER_CALL,
@@ -104,6 +105,7 @@ from summarizer_web.services.progress_service import (
 )
 from summarizer_web.services.settings_service import get_settings
 from summarizer_web.worker.runner import segmentation_config, strategy_config
+from summarizer_web.worker.study import reading_problem, reading_text
 
 # A leaf's JSON output is capped at max_output_tokens model tokens, while the
 # byte counter the pipeline uses for Ollama charges one unit per UTF-8 byte;
@@ -152,6 +154,8 @@ def run_preflight(payload: dict[str, Any]) -> PreflightResponse:
     if not model:
         errors.append(_error("model_required", "Choose a model for this Run."))
     document = _ready_document(document_id, errors)
+    if config is not None and config.strategy == "study":
+        return _preflight_study(config, document, errors, warnings)
 
     provider = config.provider if config is not None else _raw_provider(raw_config)
     if provider == "openrouter":
@@ -218,6 +222,47 @@ def run_preflight(payload: dict[str, Any]) -> PreflightResponse:
         response=response,
         errors=errors,
         warnings=warnings,
+    )
+
+
+def _preflight_study(
+    config: RunConfig,
+    document: SourceDocument | None,
+    errors: list[Notice],
+    warnings: list[Notice],
+) -> PreflightResponse:
+    """Preflight for a study summary: the key, the chosen part, and what it would cost."""
+    response = PreflightResponse(ok=False, provider="anthropic", selected_strategy="study")
+    if not anthropic_service.key_is_set():
+        errors.append(_error("anthropic_key_missing", anthropic_service.KEY_MISSING_MESSAGE))
+    if document is None:
+        return _finish(response, errors, warnings)
+    problem = reading_problem(config, document.text)
+    reading = reading_text(config, document.text)
+    words = len(reading.split())
+    if problem is not None:
+        errors.append(_error("reading_unusable", problem))
+        return _finish(response.model_copy(update={"reading_words": words}), errors, warnings)
+    if words > MEASURED_READING_WORDS:
+        warnings.append(
+            _warning(
+                "reading_long",
+                f"Summaries were tested on readings of up to {MEASURED_READING_WORDS:,} words. "
+                "A longer one may lose details. One chapter at a time is safer.",
+            )
+        )
+    guess = estimate(config.study_level, len(reading), words)
+    return _finish(
+        response.model_copy(
+            update={
+                "reading_words": words,
+                "estimated_summary_words": guess.summary_words,
+                "estimated_cost_usd": guess.cost_usd,
+                "estimated_seconds": guess.seconds,
+            }
+        ),
+        errors,
+        warnings,
     )
 
 

@@ -47,7 +47,9 @@ from summarizer.providers.base import (
     RetryErrorCategory,
 )
 from summarizer.providers.llamacpp import ModelNotServedError
-from summarizer.providers.openrouter import redact_api_key
+from summarizer.providers.anthropic import API_KEY_ENV as ANTHROPIC_API_KEY_ENV
+from summarizer.providers.anthropic import AnthropicProvider, RefusedError, SpendLimitError
+from summarizer.providers.openrouter import redact_api_key as redact_openrouter_key
 from summarizer.providers.retrying import RetryingProvider
 from summarizer.runtime.observers import (
     ItemEvent,
@@ -82,6 +84,7 @@ from summarizer_web.services.progress_service import (
     now_iso,
 )
 from summarizer_web.services.settings_service import get_settings
+from summarizer_web.worker.study import run_study
 from summarizer_web.worker.projections import (
     TREE_KINDS,
     NodeLabeler,
@@ -140,8 +143,14 @@ def _truncate_utf8(text: str, limit: int) -> str:
     return encoded[: limit - 3].decode("utf-8", errors="ignore") + "..."
 
 
+def redact_api_key(text: str) -> str:
+    """Replace each provider key of this environment in text bound for a log or a record."""
+    key = os.environ.get(ANTHROPIC_API_KEY_ENV, "").strip()
+    return redact_openrouter_key(text.replace(key, "[REDACTED]") if key else text)
+
+
 def _print_traceback() -> None:
-    """Print the current exception's traceback with the OpenRouter key removed."""
+    """Print the current exception's traceback with every provider key removed."""
     print(redact_api_key(traceback.format_exc()), file=sys.stderr, end="")
 
 
@@ -226,6 +235,32 @@ def classify_failure(
             return failure(
                 "openrouter_unreachable",
                 "OpenRouter is not reachable.",
+                "Check the network connection, then Resume.",
+            )
+    elif provider == "anthropic":
+        if any(isinstance(cause, SpendLimitError) for cause in chain):
+            return failure(
+                "anthropic_spend_limit",
+                "The Claude account has reached its spend limit or has no credit left.",
+                "Raise the limit or add credit in the Claude Console, then Resume.",
+            )
+        if any(isinstance(cause, ProviderAuthenticationError) for cause in chain):
+            return failure(
+                "anthropic_key_invalid",
+                "Anthropic did not accept the API key.",
+                f"Check {ANTHROPIC_API_KEY_ENV} in the server's environment, restart the "
+                "server, then Resume.",
+            )
+        if any(isinstance(cause, RefusedError) for cause in chain):
+            return failure(
+                "anthropic_refused",
+                "Claude declined to work on this reading.",
+                "Start a new Run with a smaller part of the Document, or use a local model.",
+            )
+        if any(_is_unreachable(cause) for cause in chain):
+            return failure(
+                "anthropic_unreachable",
+                "The Claude API is not reachable.",
                 "Check the network connection, then Resume.",
             )
     elif provider == "llamacpp":
@@ -460,7 +495,7 @@ class RunRecorder:
                 },
             )
             if event.stage is StageName.PREPARING and event.state == "completed":
-                if event.detail in ("direct", "hierarchical"):
+                if event.detail in ("direct", "hierarchical", "study"):
                     connection.execute(
                         "UPDATE runs SET selected_strategy = ?, updated_at = ? WHERE run_id = ?",
                         (event.detail, now_iso(), self.run_id),
@@ -787,7 +822,16 @@ def run_job(run_id: str) -> str | None:
         observer.raise_if_stopped("before preparing")
         if revision is None:
             raise RuntimeError("the Document's source revision is missing")
-        result = _execute(run_id, run_dir, config, revision, host, observer, recorder)
+        result = None
+        if config.strategy == "study":
+            provider = TimedProvider(AnthropicProvider(), recorder, observer.should_stop)
+            document = db.fetchone(
+                "SELECT title FROM documents WHERE document_id = ?", (run["document_id"],)
+            )
+            title = document["title"] if document is not None else ""
+            run_study(run_dir, config, revision, title, provider, recorder.on_stage)
+        else:
+            result = _execute(run_id, run_dir, config, revision, host, observer, recorder)
     except PipelineStopped:
         recorder.finish("stopped")
         return "stopped"
