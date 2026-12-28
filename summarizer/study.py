@@ -192,6 +192,8 @@ def parse_marks(text: str, known: set[int]) -> dict[int, Mark]:
     """The marks of one check by item number. Marks on unknown items are dropped."""
     try:
         entries = json.loads(text[text.index("{") : text.rindex("}") + 1])["marks"]
+        if not isinstance(entries, list):
+            raise TypeError("marks is not a list")
         marks = {}
         for entry in entries:
             number, label = int(entry["n"]), entry["label"]

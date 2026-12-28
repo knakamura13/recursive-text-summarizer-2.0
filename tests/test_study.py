@@ -118,7 +118,7 @@ def test_marks_on_unknown_items_or_with_unknown_labels_are_dropped() -> None:
     )
 
     assert set(parse_marks(reply, {2, 3})) == {2}
-    for unreadable in ("no JSON", '{"marks": 3}', '{"marks": [{"label": "wrong"}]}', "[]"):
+    for unreadable in ("no JSON", '{"marks": 3}', '{"marks": {}}', '{"marks": ""}', '{"marks": [{"label": "wrong"}]}', "[]"):
         with pytest.raises(UnreadableCheckError):
             parse_marks(unreadable, {2})
 

@@ -190,7 +190,7 @@ def run_study(
         checked=preset.checker is not None,
         page_start=page_start,
         page_end=page_end,
-        unread_pages=_unread_pages(revision["page_map_json"], page_start, page_end),
+        unread_pages=_unread_pages(revision["page_map_json"], start, end),
         reading_words=len(reading.split()),
         word_count=len(markdown.split()),
         blocks=_blocks(checked.blocks, checked.marks, passages, text, start, pages),
@@ -203,13 +203,14 @@ def run_study(
     on_stage(StageEvent(StageName.PUBLISHING, "completed"))
 
 
-def _unread_pages(page_map_json: str | None, first: int | None, last: int | None) -> list[int]:
-    if not page_map_json or first is None or last is None:
+def _unread_pages(page_map_json: str | None, start: int, end: int) -> list[int]:
+    """Pages without text from `start` to `end`, a first or last one included."""
+    if not page_map_json:
         return []
     return [
         entry["page"]
         for entry in json.loads(page_map_json)
-        if first <= entry["page"] <= last
+        if start <= entry["start"] and entry["end"] <= end
         and (entry.get("blank") or entry["start"] == entry["end"])
     ]
 

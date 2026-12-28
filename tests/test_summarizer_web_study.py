@@ -134,6 +134,25 @@ def test_a_study_run_reads_the_chosen_part_only(client, document, monkeypatch) -
     assert "harbor opened" not in claude.requests[0].input_text
 
 
+def test_unread_pages_at_the_edges_are_named(client, monkeypatch) -> None:
+    text = "--- Page 1 ---\n\n\n--- Page 2 ---\nThe harbor opened.\n\n--- Page 3 ---\n"
+    start = text.index("The harbor")
+    middle = {"page": 2, "start": start, "end": text.index("\n\n--- Page 3")}
+    pages = [
+        {"page": 1, "start": 15, "end": 15, "blank": True},
+        middle,
+        {"page": 3, "start": len(text), "end": len(text), "blank": True},
+    ]
+    document = seed_document(text, title="Scan", pages=pages)
+    whole = {"reading_start": None, "reading_end": None, "reading_title": ""}
+    one_page = {"reading_start": middle["start"], "reading_end": middle["end"]}
+
+    run_id, _ = run(monkeypatch, document, Claude([]), **whole)
+    assert study(client, run_id)["unread_pages"] == [1, 3]
+    run_id, _ = run(monkeypatch, document, Claude([]), **one_page)
+    assert study(client, run_id)["unread_pages"] == []
+
+
 def test_page_marker_lines_are_not_sent(client, monkeypatch) -> None:
     text = "The harbor opened in\n\n--- Page 2 ---\n1901.\n\n--- Page 3 ---\nShips pay."
     claude = Claude([])
