@@ -25,6 +25,10 @@ function config(overrides: Partial<RunConfig> = {}): RunConfig {
 		strict_numbers: false,
 		strict_names: false,
 		preserve_sections: false,
+		study_level: 'balanced',
+		reading_start: null,
+		reading_end: null,
+		reading_title: '',
 		...overrides
 	};
 }

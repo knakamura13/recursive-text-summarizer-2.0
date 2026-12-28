@@ -58,7 +58,9 @@
 	const remembered: Record<ProviderName, { model: string; upstream: string }> = {
 		ollama: { model: '', upstream: '' },
 		llamacpp: { model: '', upstream: '' },
-		openrouter: { model: '', upstream: '' }
+		openrouter: { model: '', upstream: '' },
+		// Only a study summary uses Claude, and it has a form of its own.
+		anthropic: { model: '', upstream: '' }
 	};
 
 	function setProvider(provider: ProviderName) {

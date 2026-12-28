@@ -6,6 +6,7 @@
 	import { api, errorMessage, isAbortError } from '$lib/api/client';
 	import type { DocumentDetail, Preflight, Run, RunConfig } from '$lib/api/types';
 	import { formatCount, formatEta, stageLabel } from '$lib/format';
+	import { newIdempotencyKey } from '$lib/idempotencyKey';
 	import {
 		FIELD_LABEL,
 		fieldErrorsFrom,
@@ -26,11 +27,9 @@
 	interface Props {
 		doc: DocumentDetail;
 		onstarted: (run: Run) => void;
-		/** Shown when the Document has Runs, to go back to the latest one. */
-		oncancel?: () => void;
 	}
 
-	let { doc, onstarted, oncancel }: Props = $props();
+	let { doc, onstarted }: Props = $props();
 
 	const PREFLIGHT_DELAY_MS = 350;
 	const WINDOW_SOURCE: Record<NonNullable<Preflight['context_window_source']>, string> = {
@@ -230,11 +229,6 @@
 		return list;
 	});
 
-	function newIdempotencyKey(): string {
-		if (typeof crypto.randomUUID === 'function') return crypto.randomUUID();
-		return Array.from(crypto.getRandomValues(new Uint8Array(16)), (byte) => byte.toString(16).padStart(2, '0')).join('');
-	}
-
 	async function start(event: SubmitEvent) {
 		event.preventDefault();
 		if (reasons.length > 0 || config === null) return;
@@ -266,18 +260,6 @@
 </script>
 
 <form class="start-form" onsubmit={start} aria-labelledby="start-run-title" novalidate>
-	<div class="head">
-		<h2 id="start-run-title">Start a Run</h2>
-		{#if oncancel}
-			<button
-				type="button"
-				class="button ghost small"
-				title="Leave this form and show the latest Run"
-				onclick={oncancel}>Back to the latest Run</button
-			>
-		{/if}
-	</div>
-
 	{#if settingsError}
 		<ErrorBanner error={settingsError} title="Could not load the default settings" onretry={loadSettings} />
 	{/if}
@@ -418,19 +400,6 @@
 		display: flex;
 		flex-direction: column;
 		gap: var(--space-4);
-	}
-
-	.head {
-		display: flex;
-		flex-wrap: wrap;
-		align-items: center;
-		justify-content: space-between;
-		gap: var(--space-2);
-	}
-
-	h2 {
-		margin: 0;
-		font-size: 1.1rem;
 	}
 
 	.preflight:empty {

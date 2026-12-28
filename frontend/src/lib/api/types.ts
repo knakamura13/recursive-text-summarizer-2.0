@@ -41,6 +41,12 @@ export interface OpenRouterStatus {
 	message: string;
 }
 
+export interface AnthropicStatus {
+	/** Whether the server's environment has a Claude key. The key itself is never reported. */
+	key_set: boolean;
+	message: string;
+}
+
 export interface OllamaModel {
 	name: string;
 	size_bytes: number | null;
@@ -52,9 +58,11 @@ export interface OllamaModel {
 
 // --- Run configuration and settings ---------------------------------------
 
-export type ProviderName = 'ollama' | 'llamacpp' | 'openrouter';
-export type StrategyName = 'auto' | 'direct' | 'hierarchical';
-export type SelectedStrategy = 'direct' | 'hierarchical';
+/** `anthropic` and `study` belong together: a study summary written by Claude. */
+export type ProviderName = 'ollama' | 'llamacpp' | 'openrouter' | 'anthropic';
+export type StrategyName = 'auto' | 'direct' | 'hierarchical' | 'study';
+export type SelectedStrategy = 'direct' | 'hierarchical' | 'study';
+export type StudyLevel = 'speed' | 'balanced' | 'quality';
 
 export interface RunConfig {
 	provider: ProviderName;
@@ -79,7 +87,19 @@ export interface RunConfig {
 	strict_numbers: boolean;
 	strict_names: boolean;
 	preserve_sections: boolean;
+	/** Study summaries only. The level decides the model. */
+	study_level: StudyLevel;
+	/** The part of the Document to read, as code points; null reads it all. */
+	reading_start: number | null;
+	reading_end: number | null;
+	reading_title: string;
 }
+
+/** What a study Run needs; the server fills in the rest. */
+export type StudyRunConfig = Pick<
+	RunConfig,
+	'strategy' | 'provider' | 'study_level' | 'reading_start' | 'reading_end' | 'reading_title'
+>;
 
 export type ClearableConfigField = 'context_window' | 'chunk_tokens' | 'max_merge_children';
 
@@ -217,6 +237,10 @@ export interface Preflight {
 	/** Seconds at the pace earlier Runs of this provider and model measured; null before any. */
 	estimated_seconds?: number | null;
 	model_installed: boolean | null;
+	/** Set for a study summary only. */
+	reading_words?: number | null;
+	estimated_summary_words?: number | null;
+	estimated_cost_usd?: number | null;
 	errors: Notice[];
 	warnings: Notice[];
 }
@@ -485,6 +509,74 @@ export interface FinalSummary {
 	notices: Notice[];
 	verification_state: 'not_run' | 'in_progress' | 'completed' | 'failed';
 	publication: 'editorial' | 'verified_subset' | 'content_unit_fallback' | null;
+}
+
+// --- Study summary --------------------------------------------------------------
+
+// GET /api/v1/documents/{id}/outline. A section runs to the next heading of its
+// level or a higher one, so it holds its subsections.
+export interface OutlineSection {
+	title: string;
+	level: number;
+	start: number;
+	end: number;
+	page_start: number | null;
+	page_end: number | null;
+	word_count: number;
+}
+
+export interface StudyPassage {
+	quote: string;
+	start: number;
+	end: number;
+	page_start: number | null;
+	page_end: number | null;
+}
+
+export interface StudyMark {
+	label: 'wrong' | 'lost_condition' | 'not_in_reading';
+	reading_says: string;
+}
+
+/** One heading, sentence or table row as inline Markdown; `cells` is set for a table row. */
+export interface StudyItem {
+	n: number;
+	text: string;
+	cells: string[];
+	mark: StudyMark | null;
+	passages: StudyPassage[];
+}
+
+export interface StudyListEntry {
+	depth: number;
+	marker: string;
+	items: StudyItem[];
+}
+
+export interface StudyBlock {
+	kind: 'heading' | 'paragraph' | 'list' | 'table';
+	level: number;
+	items: StudyItem[];
+	header: string[];
+	entries: StudyListEntry[];
+}
+
+// GET /api/v1/runs/{id}/study. `checked` is false when no check ran, so a
+// sentence without a mark then says nothing about its accuracy.
+export interface StudySummary {
+	available: boolean;
+	title: string;
+	level: StudyLevel | null;
+	checked: boolean;
+	page_start: number | null;
+	page_end: number | null;
+	unread_pages: number[];
+	reading_words: number;
+	word_count: number;
+	blocks: StudyBlock[];
+	removed: { text: string; mark: StudyMark }[];
+	models: string[];
+	cost_usd: number | null;
 }
 
 // --- Section publications ------------------------------------------------------

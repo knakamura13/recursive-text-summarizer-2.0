@@ -1,0 +1,125 @@
+// Pure helpers of the study summary: the part of the Document to read, inline
+// Markdown, and what a mark means.
+import type { OutlineSection, SourcePage, StudyBlock, StudyItem, StudyLevel, StudyMark } from '$lib/api/types';
+import { formatCount, formatPages } from '$lib/format';
+
+export interface StudyLevelOption {
+	id: StudyLevel;
+	label: string;
+	hint: string;
+}
+
+export const STUDY_LEVELS: readonly StudyLevelOption[] = [
+	{ id: 'speed', label: 'Speed', hint: 'The cheapest. Nothing checks the sentences, and it can miss exceptions.' },
+	{ id: 'balanced', label: 'Balanced', hint: 'About 40% of the reading. A check marks doubtful sentences.' },
+	{ id: 'quality', label: 'Quality', hint: 'More than half of the reading, with more detail. Checked too.' }
+];
+
+export function studyLevelLabel(level: StudyLevel | null | undefined): string {
+	return STUDY_LEVELS.find((option) => option.id === level)?.label ?? 'Study';
+}
+
+// --- What to read ----------------------------------------------------------
+
+export type ReadingKind = 'whole' | 'section' | 'pages';
+
+export interface Reading {
+	reading_start: number | null;
+	reading_end: number | null;
+	reading_title: string;
+}
+
+export const WHOLE_READING: Reading = { reading_start: null, reading_end: null, reading_title: '' };
+
+export function sectionReading(section: OutlineSection): Reading {
+	return { reading_start: section.start, reading_end: section.end, reading_title: section.title.slice(0, 300) };
+}
+
+/** The text of pages `first` to `last`, or null when no such range has text. */
+export function pagesReading(pages: readonly SourcePage[], first: number, last: number): Reading | null {
+	const chosen = pages.filter((page) => page.page >= first && page.page <= last);
+	if (chosen.length === 0 || first > last) return null;
+	const start = Math.min(...chosen.map((page) => page.start));
+	const end = Math.max(...chosen.map((page) => page.end));
+	if (start >= end) return null;
+	return {
+		reading_start: start,
+		reading_end: end,
+		reading_title: first === last ? `page ${first}` : `pages ${first} to ${last}`
+	};
+}
+
+/** One line of the section list: indented by level, with pages and length. */
+export function sectionLabel(section: OutlineSection, topLevel: number): string {
+	const indent = '\u00a0\u00a0\u00a0'.repeat(Math.min(5, Math.max(0, section.level - topLevel)));
+	const facts = [formatPages(section.page_start, section.page_end), `${formatCount(section.word_count)} words`]
+		.filter(Boolean)
+		.join(', ');
+	return `${indent}${section.title} (${facts})`;
+}
+
+export function formatCost(dollars: number): string {
+	if (dollars < 0.01) return 'less than $0.01';
+	return `$${dollars.toFixed(2)}`;
+}
+
+// --- The summary -------------------------------------------------------------
+
+export const MARK_TEXT: Record<StudyMark['label'], string> = {
+	wrong: 'The reading may say something different.',
+	lost_condition: 'This may say more than the reading does.',
+	not_in_reading: 'The check did not find this in the reading.'
+};
+
+export interface InlinePart {
+	text: string;
+	strong: boolean;
+	em: boolean;
+}
+
+const INLINE = /(\*\*\*|\*\*|\*|__|`)/;
+
+/**
+ * Bold and italic runs of one line of Markdown. A marker that is never closed
+ * is shown as written when it could be text (a lone asterisk), so no word is
+ * lost whatever the model wrote.
+ */
+export function inlineParts(markdown: string): InlinePart[] {
+	const parts: InlinePart[] = [];
+	const tokens = markdown.split(INLINE);
+	let strong = false;
+	let em = false;
+	const push = (text: string) => {
+		if (!text) return;
+		const last = parts[parts.length - 1];
+		if (last && last.strong === strong && last.em === em) last.text += text;
+		else parts.push({ text, strong, em });
+	};
+	tokens.forEach((token, index) => {
+		const isMarker = index % 2 === 1;
+		if (!isMarker) return push(token);
+		if (token === '`') return;
+		const open = token === '*' ? em : token === '***' ? strong && em : strong;
+		const before = tokens[index - 1] ?? '';
+		const after = tokens[index + 1] ?? '';
+		const closes = tokens.some((other, at) => at > index && at % 2 === 1 && other === token);
+		// "2 * 3" and a stray asterisk are text, not emphasis.
+		const spaced = /(^|\s)$/.test(before) && /^(\s|$)/.test(after) && !(after === '' && index + 2 < tokens.length);
+		if (!open && (!closes || spaced)) return push(token === '__' || token === '**' ? '' : token);
+		if (token !== '*') strong = !open;
+		if (token === '*' || token === '***') em = !open;
+	});
+	return parts;
+}
+
+/** The words of a line of Markdown without its markers. */
+export function plainInline(markdown: string): string {
+	return inlineParts(markdown)
+		.map((part) => part.text)
+		.join('');
+}
+
+/** Every heading, sentence and table row of the summary, in reading order. */
+export function studyItems(blocks: readonly StudyBlock[]): StudyItem[] {
+	return blocks.flatMap((block) => [...block.items, ...block.entries.flatMap((entry) => entry.items)]);
+}
