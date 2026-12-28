@@ -708,6 +708,9 @@ class FinalSummaryResponse(ApiModel):
 
 
 class StudyPassage(ApiModel):
+    """A place in the Document's text, and its words as they were read."""
+
+    quote: str
     start: int
     end: int
     page_start: int | None = None

@@ -51,10 +51,14 @@ def reading_span(config: RunConfig, text: str) -> tuple[int, int]:
     return config.reading_start, config.reading_end
 
 
+def _without_page_markers(text: str) -> str:
+    return _PAGE_MARKER_LINE.sub("\n", text).strip()
+
+
 def reading_text(config: RunConfig, text: str) -> str:
     """The chosen part as the model reads it, without the page marker lines of the import."""
     start, end = reading_span(config, text)
-    return _PAGE_MARKER_LINE.sub("\n", text[start:end]).strip()
+    return _without_page_markers(text[start:end])
 
 
 def reading_problem(config: RunConfig, text: str) -> str | None:
@@ -183,7 +187,7 @@ def run_study(
         unread_pages=_unread_pages(revision["page_map_json"], page_start, page_end),
         reading_words=len(reading.split()),
         word_count=len(markdown.split()),
-        blocks=_blocks(checked.blocks, checked.marks, passages, start, pages),
+        blocks=_blocks(checked.blocks, checked.marks, passages, text, start, pages),
         removed=[StudyRemoved(text=text, mark=_mark(mark)) for text, mark in checked.removed],
         models=list(dict.fromkeys(str(call["model"]) for call in state.calls)),
         cost_usd=state.cost(),
@@ -212,13 +216,20 @@ def _blocks(
     blocks: list[Block],
     marks: dict[int, Mark],
     passages: dict[int, list[Passage]],
+    text: str,
     offset: int,
     pages: PageMap,
 ) -> list[StudyBlock]:
     def passage(found: Passage) -> StudyPassage:
         start, end = found.start + offset, found.end + offset
         first, last = pages.pages_for(start, end) or (None, None)
-        return StudyPassage(start=start, end=end, page_start=first, page_end=last)
+        return StudyPassage(
+            quote=_without_page_markers(text[start:end]),
+            start=start,
+            end=end,
+            page_start=first,
+            page_end=last,
+        )
 
     def item(source: Item) -> StudyItem:
         return StudyItem(

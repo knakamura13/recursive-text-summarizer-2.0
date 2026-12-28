@@ -158,6 +158,7 @@ def test_the_page_gets_marks_passages_pages_and_cost(client, document, monkeypat
     assert lamp["mark"] is None
     passage = lamp["passages"][0]
     assert "whale oil" in TEXT[passage["start"] : passage["end"]]
+    assert passage["quote"] == TEXT[passage["start"] : passage["end"]]
     assert passage["page_start"] == 2
     keeper = bullets["entries"][0]["items"][0]
     assert keeper["mark"] == {"label": "lost_condition", "reading_says": "sleeps by day"}
