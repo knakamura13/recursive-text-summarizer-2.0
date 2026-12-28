@@ -360,7 +360,7 @@ For llama.cpp, start `llama-server` as shown in [Installation and provider confi
 ### Supported imports in the web UI
 
 - Text and Markdown in common encodings, pasted text, SRT/VTT subtitles, HTML, PDF, DOCX, ODT, RTF, and EPUB.
-- PNG, JPEG, and TIFF images through Tesseract OCR. PDF pages with sparse text layers are OCR'd when Tesseract is installed.
+- PNG, JPEG, and TIFF images through Tesseract OCR. PDF pages with sparse text layers are OCR'd when Tesseract is installed. The import restores letters that a PDF font drops ("refective"), and it reads side-by-side columns one after the other.
 
 Uploads are streamed to disk (500 MiB limit); paged Documents are limited to 5,000 pages. File type is detected from content. Imports with no usable text fail instead of entering the library as ready. Install Tesseract with English language data to import scanned images and OCR sparse PDF pages.
 

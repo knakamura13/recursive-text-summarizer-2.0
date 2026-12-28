@@ -14,6 +14,8 @@ from summarizer_web.ingestion.common import ImportFailure, clean_text, ignore_pr
 from summarizer_web.ingestion.extract import assemble
 from summarizer_web.ingestion.ocr import TESSERACT_INSTALL_HINT
 from summarizer_web.ingestion.pdf import detect_layout_headings, extract_pdf, without_glyph_names
+from summarizer_web.ingestion.pdf_columns import PageChar, in_column_order
+from summarizer_web.ingestion.pdf_letters import restore_letters
 
 FIXTURES = Path(__file__).parent / "fixtures" / "import"
 
@@ -277,8 +279,8 @@ def test_bold_sentence_and_continuation_fragment_are_not_headings(tmp_path: Path
 def test_bookmarks_take_precedence_over_layout_headings(tmp_path: Path):
     pages = [[("Introduction", 16, 740), *_body(700)], [("Methods", 16, 740), *_body(700)]]
     path, writer = _layout_pdf(tmp_path, pages)
-    writer.add_outline_item("Only Bookmark", 1)
-    assert _hints(_save(path, writer)) == [("Only Bookmark", 1, 2)]
+    writer.add_outline_item("Methods", 1)
+    assert _hints(_save(path, writer)) == [("Methods", 1, 2)]
 
 
 def test_layout_heading_detection_can_be_forced_and_does_not_change_text(tmp_path: Path):
@@ -646,3 +648,258 @@ def test_a_math_letter_outside_ucs2_keeps_its_place_in_the_text(tmp_path: Path):
     text = extract_pdf(_save(tmp_path / "math.pdf", writer), ignore_progress, None).pages[0].text
 
     assert text == "Let \U0001d465 be large."
+
+
+def _set_lines(lines: list[tuple[float, float, str]]) -> str:
+    return "\n".join(f"BT /F1 11 Tf {x} {y} Td ({text}) Tj ET" for x, y, text in lines)
+
+
+_FULL_WIDTH = "This line of the page runs across both of the columns that are set below it, as a heading may."
+
+
+def _page_text(tmp_path: Path, lines: list[tuple[float, float, str]]) -> str:
+    """The text that the Import reads for `lines`, which stand below a line of full width."""
+    path = _pdf_with_streams(tmp_path, [_set_lines([(72, 740, _FULL_WIDTH), *lines])])
+    first, _, rest = extract_pdf(path, ignore_progress, None).pages[0].text.partition("\n")
+    assert first == _FULL_WIDTH
+    return rest
+
+
+def test_columns_drawn_line_by_line_are_read_one_after_the_other(tmp_path: Path):
+    text = _page_text(
+        tmp_path,
+        [
+            (72, 700, "The harbor opened in spring and"),
+            (320, 700, "of the river, which carries silt"),
+            (72, 687, "the first ships came from the"),
+            (320, 687, "down to the bay every winter."),
+            (72, 674, "northern towns at the mouth"),
+        ],
+    )
+
+    assert text == (
+        "The harbor opened in spring and\nthe first ships came from the\nnorthern towns at the mouth\n"
+        "of the river, which carries silt\ndown to the bay every winter."
+    )
+
+
+def test_table_rows_with_wrapped_cells_stay_apart(tmp_path: Path):
+    rows = [
+        (72, 700, "Harbor fees"),
+        (200, 700, "Every ship pays a fee that depends on"),
+        (72, 687, "for ships"),
+        (200, 687, "its length and on the season,"),
+        (200, 674, "paid on arrival."),
+        # More space than between the lines of a cell: the next row.
+        (72, 651, "Repairs of"),
+        (200, 651, "The town pays for the wall, and the"),
+        (72, 638, "the sea wall"),
+        (200, 638, "guild pays for the piers and"),
+        (200, 625, "for the lamps."),
+        (72, 602, "Lamps"),
+        (200, 602, "The keeper lights them at dusk."),
+    ]
+
+    assert _page_text(tmp_path, rows) == (
+        "Harbor fees\nfor ships\nEvery ship pays a fee that depends on\nits length and on the season,\n"
+        "paid on arrival.\n"
+        "Repairs of\nthe sea wall\nThe town pays for the wall, and the\nguild pays for the piers and\n"
+        "for the lamps.\nLamps The keeper lights them at dusk."
+    )
+
+
+def test_a_row_starts_where_the_first_column_goes_on_and_no_sentence_runs_across(tmp_path: Path):
+    rows = [
+        (72, 700, "Fishing boats"),
+        (200, 700, "Herring, cod and, in some years,"),
+        (200, 687, "mackerel from the deep water"),
+        (200, 674, "Lobster"),
+        (72, 661, "Trading ships"),
+        (200, 661, "Wool and salted fish"),
+        (200, 648, "Timber"),
+    ]
+
+    assert _page_text(tmp_path, rows) == (
+        "Fishing boats Herring, cod and, in some years,\nmackerel from the deep water\nLobster\n"
+        "Trading ships Wool and salted fish\nTimber"
+    )
+
+
+@pytest.mark.parametrize(
+    "lines",
+    [
+        # Numbers beside labels that wrap.
+        [
+            (72, 700, "Ships that arrived in"),
+            (320, 700, "1,204"),
+            (72, 687, "the first year of the"),
+            (320, 687, "1,377"),
+            (72, 674, "new harbor"),
+            (320, 674, "1,512"),
+        ],
+        # A sentence with a gap where a formula was drawn as a picture, at another place on each line.
+        [
+            (72, 700, "The speed of the ship is given as"),
+            (290, 700, "and the current runs against it at"),
+            (72, 687, "the same time, so that the sum of"),
+            (302, 687, "both speeds is what the harbor sees"),
+            (72, 674, "when the ship comes in from the"),
+            (278, 674, "open sea on a calm day in summer."),
+        ],
+        # The same gap at one place, with a comma after the formula.
+        [
+            (72, 700, "The speed of the ship is given as"),
+            (300, 700, ", and the current runs against it"),
+            (72, 687, "the same time, so that the sum of"),
+            (300, 687, ", which the harbor sees as well"),
+            (72, 674, "when the ship comes in from the"),
+        ],
+        # A formula at one place on two lines, which are too few to tell a column by.
+        [
+            (72, 700, "The mast makes an angle of"),
+            (300, 700, "with the deck in a calm, and"),
+            (72, 687, "the sail makes an angle of"),
+            (300, 687, "with the mast in a storm."),
+        ],
+        # Table rows of one line each, whose labels and texts start in lowercase.
+        [
+            (72, 700, "offline editing"),
+            (200, 700, "works on a boat without a network"),
+            (72, 687, "version history"),
+            (200, 687, "keeps every draft of the log book"),
+            (72, 674, "shared workspaces"),
+            (200, 674, "let the whole crew write together"),
+        ],
+        # Such rows below one whose text wraps.
+        [
+            (72, 700, "offline editing"),
+            (200, 700, "Works on a boat without a network and"),
+            (200, 687, "sends the text later."),
+            (72, 674, "version history"),
+            (200, 674, "Keeps every draft of the log book."),
+            (72, 661, "shared workspaces"),
+            (200, 661, "Let the whole crew write together."),
+        ],
+        # Such rows above one whose text wraps: no line break splits a sentence of both columns.
+        [
+            (72, 700, "offline editing"),
+            (200, 700, "Works on a boat without a network."),
+            (72, 687, "version history"),
+            (200, 687, "Keeps every draft of the log book and"),
+            (200, 674, "sends it later."),
+        ],
+        # Code with a comment on each line.
+        [
+            (72, 700, "self.first = triple()"),
+            (320, 700, "# the input of the gate"),
+            (72, 687, "self.second = triple()"),
+            (320, 687, "# the output of the gate"),
+            (72, 674, "self.third = triple()"),
+            (320, 674, "# the state of the gate"),
+        ],
+    ],
+    ids=["numbers", "formula gaps", "gap before a comma", "two lines", "lowercase labels", "a wrapped row", "a wrapped last row", "code comments"],
+)
+def test_lines_that_only_look_like_columns_stay_as_they_are(tmp_path: Path, lines):
+    joined: dict[float, list[str]] = {}
+    for _, y, words in lines:
+        joined.setdefault(y, []).append(words)
+
+    assert _page_text(tmp_path, lines) == "\n".join(" ".join(words) for words in joined.values())
+
+
+def test_a_lower_line_at_the_end_of_a_joined_line_goes_to_its_own_column():
+    def words(x: float, y: float, text: str) -> list[PageChar]:
+        return [
+            PageChar(char, False, None if char == " " else (x + 6 * i, y, x + 6 * i + 6, y + 12))
+            for i, char in enumerate(text)
+        ]
+
+    chars = [
+        *words(72, 700, "The harbor opened"),
+        *words(320, 700, "of the river that"),
+        PageChar("\n", False, None),
+        *words(72, 687, "in spring and the"),
+        *words(320, 687, "flows to the bay."),
+        # No line break before this one, although it stands below.
+        *words(72, 674, "first ships came."),
+        PageChar("\n", False, None),
+    ]
+
+    assert "".join(char.text for char in in_column_order(chars)) == (
+        "The harbor opened\nin spring and the\nfirst ships came.\nof the river that\nflows to the bay.\n"
+    )
+
+
+def _with_letter_dropping_map(path: Path, cmap: bytes) -> Path:
+    """The PDF at `path` with `cmap` as the /ToUnicode map of its F3 font."""
+    writer = PdfWriter(clone_from=str(path))
+    stream = DecodedStreamObject()
+    stream.set_data(cmap)
+    font = writer.pages[0]["/Resources"]["/Font"]["/F3"].get_object()
+    font[NameObject("/ToUnicode")] = writer._add_object(stream)
+    return _save(path.with_name("dropped.pdf"), writer)
+
+
+@pytest.mark.parametrize(
+    "entries",
+    [
+        "4 beginbfchar\n<65> <0065>\n<72> <0072>\n<AE> <0066>\n<AF> <0066>\nendbfchar",
+        "2 beginbfrange\n<65> <72> <0065>\n<AE> <AF> [<0066> <0066>]\nendbfrange",
+    ],
+    ids=["single codes", "ranges"],
+)
+def test_letters_a_font_map_drops_come_back_from_the_glyph_names(tmp_path: Path, entries: str):
+    names = DictionaryObject(
+        {
+            NameObject("/Type"): NameObject("/Encoding"),
+            NameObject("/BaseEncoding"): NameObject("/WinAnsiEncoding"),
+            NameObject("/Differences"): ArrayObject([NumberObject(174), NameObject("/fl"), NameObject("/f_f_i")]),
+        }
+    )
+    # "re(fl)er" and "e(ffi)er": the map sends both joined glyphs to a lone "f".
+    content = r"BT /F1 11 Tf 72 700 Td (A word: ) Tj /F3 11 Tf (re\256er) Tj /F1 11 Tf ( and ) Tj /F3 11 Tf (e\257er) Tj ET"
+    path = _with_letter_dropping_map(
+        _pdf_with_streams(tmp_path, [content], {"F3": names}),
+        f"begincmap\n1 begincodespacerange\n<00> <FF>\nendcodespacerange\n{entries}\nendcmap".encode(),
+    )
+    before = path.read_bytes()
+
+    assert extract_pdf(path, ignore_progress, None).pages[0].text == "A word: refler and effier"
+    assert path.read_bytes() == before
+    # The heading finder reads through pypdf, with the same letters.
+    reader = PdfReader(path)
+    assert restore_letters(reader, path) is not None
+    assert "refler and effier" in reader.pages[0].extract_text()
+
+
+def test_a_file_whose_fonts_keep_their_letters_is_not_rewritten(tmp_path: Path):
+    path = _pdf_with_streams(tmp_path, ["BT /F1 11 Tf 72 700 Td (A plain line.) Tj ET"])
+
+    assert restore_letters(PdfReader(path), path) is None
+
+
+def test_bookmarks_that_name_nothing_in_the_text_give_way_to_layout_headings(tmp_path: Path):
+    pages = [[("Introduction", 16, 740), *_body(700)], [("Methods", 16, 740), *_body(700)]]
+    path, writer = _layout_pdf(tmp_path, pages)
+    # "Ordinary" is on the page, "Art" only inside other words, and "Figure" nowhere.
+    for title in ("Art", "Figure", "Structure"):
+        writer.add_outline_item(title, 0)
+    writer.add_outline_item("Ordinary", 1)
+
+    assert _hints(_save(path, writer)) == [("Introduction", 1, 1), ("Methods", 1, 2)]
+
+
+def test_bookmarks_stay_when_the_layout_has_no_more_to_offer(tmp_path: Path):
+    path, writer = _layout_pdf(tmp_path, [_body(700)])
+    writer.add_outline_item("Cover", 0)
+
+    assert _hints(_save(path, writer)) == [("Cover", 1, 1)]
+
+
+def test_a_banner_that_ends_in_a_number_is_a_running_header(tmp_path: Path):
+    titles = ["First Subject", "Second Subject", "Third Subject"]
+    pages = [[(title, 16, 700), *_body(660), ("REPORT 35", 24, 760)] for title in titles]
+    path, writer = _layout_pdf(tmp_path, pages)
+
+    assert [title for title, _, _ in _hints(_save(path, writer))] == titles
