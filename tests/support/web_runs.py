@@ -40,6 +40,8 @@ def seed_document(
     import_state: str = "ready",
     pages: list[dict[str, int]] | None = None,
     outline: list[dict[str, object]] | None = None,
+    original: Path | None = None,
+    ocr_pages: list[int] | None = None,
 ) -> tuple[str, str]:
     """Insert a Document with one source revision; returns (document_id, revision_id).
 
@@ -65,8 +67,8 @@ def seed_document(
         """
         INSERT INTO source_revisions (
             revision_id, document_id, source_sha256, extraction_version, canonical_path,
-            page_map_json, outline_json, created_at
-        ) VALUES (?, ?, ?, 'text/1', ?, ?, ?, ?)
+            page_map_json, outline_json, original_path, ocr_pages_json, created_at
+        ) VALUES (?, ?, ?, 'text/1', ?, ?, ?, ?, ?, ?)
         """,
         (
             revision_id,
@@ -75,6 +77,8 @@ def seed_document(
             str(canonical),
             json.dumps(pages) if pages is not None else None,
             json.dumps(outline) if outline is not None else None,
+            str(original) if original is not None else None,
+            json.dumps(ocr_pages) if ocr_pages is not None else None,
             NOW,
         ),
     )

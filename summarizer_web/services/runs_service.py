@@ -388,7 +388,9 @@ def create_run(payload: CreateRunRequest, idempotency_key: str | None) -> tuple[
             details={"document_id": payload.document_id, "import_state": document["import_state"]},
         )
     if payload.config.strategy == "study":
-        problem = reading_problem(payload.config, canonical_text(revision["canonical_path"]))
+        problem = reading_problem(
+            payload.config, revision, canonical_text(revision["canonical_path"])
+        )
         if problem is not None:
             raise ApiError(422, "invalid_request", problem)
     now = now_iso()

@@ -21,6 +21,7 @@ from summarizer.study import (
     PRESETS,
     CheckedSummary,
     Mark,
+    StudyEstimate,
     check_summary,
     cost_usd,
     estimate,
@@ -38,6 +39,7 @@ from summarizer_web.models.api import (
     StudyRemoved,
     StudySummaryResponse,
 )
+from summarizer_web.worker.page_pictures import MAX_PICTURES, draw_pages, pages_to_show
 from summarizer_web.worker.projections import PageMap
 
 STATE_FILE = "study-state.json"
@@ -62,7 +64,7 @@ def reading_text(config: RunConfig, text: str) -> str:
     return _without_page_markers(text[start:end])
 
 
-def reading_problem(config: RunConfig, text: str) -> str | None:
+def reading_problem(config: RunConfig, revision, text: str) -> str | None:
     """Why this part of the Document cannot be read in one request, or None."""
     if reading_span(config, text)[1] > len(text):
         return "The chosen part ends after the end of the Document."
@@ -73,6 +75,12 @@ def reading_problem(config: RunConfig, text: str) -> str | None:
         return (
             f"This is {words:,} words, and one study summary can cover {MAX_READING_WORDS:,}. "
             "Choose a chapter or a range of pages."
+        )
+    pictures = len(pages_to_show(revision, text, *reading_span(config, text)))
+    if pictures > MAX_PICTURES:
+        return (
+            f"This part has {pictures:,} pages with formulas, figures or scans, and one study "
+            f"summary can cover {MAX_PICTURES:,}. Choose a chapter or a range of pages."
         )
     return None
 
@@ -123,9 +131,11 @@ class _State:
         return round(sum(cost or 0 for cost in costs), 4)
 
 
-def expected_seconds(config: RunConfig, revision) -> float:
-    reading = reading_text(config, Path(revision["canonical_path"]).read_text(encoding="utf-8"))
-    return estimate(config.study_level, len(reading), len(reading.split())).seconds
+def study_estimate(config: RunConfig, revision, text: str) -> StudyEstimate:
+    """What the Run would cost and take. `text` is the Document's canonical text."""
+    reading = reading_text(config, text)
+    pictures = pages_to_show(revision, text, *reading_span(config, text))
+    return estimate(config.study_level, len(reading), len(reading.split()), len(pictures))
 
 
 def run_study(
@@ -138,11 +148,12 @@ def run_study(
 ) -> None:
     preset = PRESETS[config.study_level]
     text = Path(revision["canonical_path"]).read_text(encoding="utf-8")
-    problem = reading_problem(config, text)
+    problem = reading_problem(config, revision, text)
     if problem is not None:
         raise ValueError(problem)
     start, end = reading_span(config, text)
     reading = reading_text(config, text)
+    pictures = draw_pages(revision["original_path"], pages_to_show(revision, text, start, end))
     title = ", ".join(dict.fromkeys(part for part in (document_title, config.reading_title) if part))
     state = _State(run_dir / STATE_FILE)
 
@@ -158,7 +169,12 @@ def run_study(
     on_stage(StageEvent(StageName.WRITING, "active"))
     if state.draft is None:
         state.draft = write_summary(
-            ask, title=title, source=reading, preset=preset, timeout=config.timeout_seconds
+            ask,
+            title=title,
+            source=reading,
+            preset=preset,
+            timeout=config.timeout_seconds,
+            pictures=list(pictures.values()),
         )
         state.save()
     on_stage(StageEvent(StageName.WRITING, "completed"))
@@ -175,6 +191,7 @@ def run_study(
             draft=state.draft,
             checker=preset.checker,
             timeout=config.timeout_seconds,
+            pictures=list(pictures.values()),
         )
         on_stage(StageEvent(StageName.VERIFYING, "completed"))
 
@@ -190,7 +207,12 @@ def run_study(
         checked=preset.checker is not None,
         page_start=page_start,
         page_end=page_end,
-        unread_pages=_unread_pages(revision["page_map_json"], start, end),
+        unread_pages=[
+            page
+            for page in _unread_pages(revision["page_map_json"], start, end)
+            if page not in pictures
+        ],
+        pictured_pages=sorted(pictures),
         reading_words=len(reading.split()),
         word_count=len(markdown.split()),
         blocks=_blocks(checked.blocks, checked.marks, passages, text, start, pages),

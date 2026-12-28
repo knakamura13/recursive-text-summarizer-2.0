@@ -162,7 +162,9 @@
 			<p class="facts">
 				{formatCount(summary.word_count)} words from {formatCount(summary.reading_words)}{pageRange ? `, ${pageRange}` : ''}. {studyLevelLabel(
 					summary.level
-				)} setting{summary.cost_usd !== null ? `, ${formatCost(summary.cost_usd)}` : ''}.
+				)} setting{summary.pictured_pages.length > 0
+					? `, with pictures of ${formatCount(summary.pictured_pages.length)} ${summary.pictured_pages.length === 1 ? 'page' : 'pages'}`
+					: ''}{summary.cost_usd !== null ? `, ${formatCost(summary.cost_usd)}` : ''}.
 			</p>
 			</div>
 			<button title="Preview, copy or download the summary" type="button" class="button small" onclick={() => (exportOpen = true)}

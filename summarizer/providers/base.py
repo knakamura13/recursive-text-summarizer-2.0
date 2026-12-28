@@ -8,6 +8,15 @@ from typing import Protocol, runtime_checkable
 
 
 @dataclass(frozen=True)
+class RequestImage:
+    """A picture for a model that can see, with the name that the prompt uses for it."""
+
+    name: str
+    media_type: str
+    data: bytes
+
+
+@dataclass(frozen=True)
 class GenerationRequest:
     model: str
     instructions: str
@@ -30,6 +39,8 @@ class GenerationRequest:
     expected_summary_level: int | None = None
     allowed_summary_segment_ids: tuple[str, ...] | None = None
     max_output_tokens: int | None = None
+    # Shown before `input_text`. Only the Anthropic adapter sends them.
+    images: tuple[RequestImage, ...] = ()
 
     def __post_init__(self) -> None:
         for field_name in ("model", "instructions", "input_text"):
