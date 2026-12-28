@@ -30,7 +30,7 @@ _MAX_TABLE_PASSAGES = 5
 # Shares of a sentence's word weight: what the first passage and each further one must cover.
 _MIN_FIRST = 0.22
 _MIN_FURTHER = 0.2
-_CONTEXT_WEIGHT = 0.25
+_CONTEXT_SHARE = 0.4
 _NEAR_BONUS = 0.18
 _LENGTH_COST = 0.012
 
@@ -127,9 +127,10 @@ class PassageFinder:
         if not total:
             return []
         own = frozenset(wanted)
-        for term in context:
-            if term not in wanted and term in self._weight:
-                wanted[term] = self._weight[term] * _CONTEXT_WEIGHT
+        around = {term: self._weight[term] for term in context - own if term in self._weight}
+        # All context words together weigh this share of the item, so they never outvote it.
+        scale = _CONTEXT_SHARE * total / (sum(around.values()) or 1)
+        wanted |= {term: weight * scale for term, weight in around.items()}
         candidates = sorted({place for term in own for place in self._places[term]})
         spread = max(12.0, len(self._spans) * 0.04)
         left = dict(wanted)
