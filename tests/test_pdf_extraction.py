@@ -761,6 +761,33 @@ def test_a_row_starts_where_the_first_column_goes_on_and_no_sentence_runs_across
             (72, 687, "the sail makes an angle of"),
             (300, 687, "with the mast in a storm."),
         ],
+        # Table rows of one line each, whose labels and texts start in lowercase.
+        [
+            (72, 700, "offline editing"),
+            (200, 700, "works on a boat without a network"),
+            (72, 687, "version history"),
+            (200, 687, "keeps every draft of the log book"),
+            (72, 674, "shared workspaces"),
+            (200, 674, "let the whole crew write together"),
+        ],
+        # Such rows below one whose text wraps.
+        [
+            (72, 700, "offline editing"),
+            (200, 700, "Works on a boat without a network and"),
+            (200, 687, "sends the text later."),
+            (72, 674, "version history"),
+            (200, 674, "Keeps every draft of the log book."),
+            (72, 661, "shared workspaces"),
+            (200, 661, "Let the whole crew write together."),
+        ],
+        # Such rows above one whose text wraps: no line break splits a sentence of both columns.
+        [
+            (72, 700, "offline editing"),
+            (200, 700, "Works on a boat without a network."),
+            (72, 687, "version history"),
+            (200, 687, "Keeps every draft of the log book and"),
+            (200, 674, "sends it later."),
+        ],
         # Code with a comment on each line.
         [
             (72, 700, "self.first = triple()"),
@@ -771,7 +798,7 @@ def test_a_row_starts_where_the_first_column_goes_on_and_no_sentence_runs_across
             (320, 674, "# the state of the gate"),
         ],
     ],
-    ids=["numbers", "formula gaps", "gap before a comma", "two lines", "code comments"],
+    ids=["numbers", "formula gaps", "gap before a comma", "two lines", "lowercase labels", "a wrapped row", "a wrapped last row", "code comments"],
 )
 def test_lines_that_only_look_like_columns_stay_as_they_are(tmp_path: Path, lines):
     joined: dict[float, list[str]] = {}

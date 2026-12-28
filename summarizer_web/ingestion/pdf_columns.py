@@ -6,8 +6,9 @@ the right one, then the second line of each. The text layer then joins lines of 
 
 A table must keep its rows. A block ends where the space between two lines is wider than within
 a cell, and a new row starts where the first column goes on after empty lines and no sentence
-runs across. The cells of a row are read one after the other. A row already in that order, columns
-of numbers, and text with a wide gap in it stay as they are.
+runs on. The cells of a row are read one after the other, but only where a sentence runs on in
+the first column and in another one at the same line break: reading across then breaks both.
+Rows of one line each, columns of numbers, and text with a wide gap in it stay as they are.
 """
 
 from __future__ import annotations
@@ -27,7 +28,9 @@ _MIN_CELL_LETTERS = 8  # Fewer letters per line than this in a column is a colum
 _ALIGN_TOLERANCE = 2.0  # Points: the lines of a column start at one place, give or take this much...
 _MIN_ALIGNED_SHARE = 0.5  # ...at least this share of them, as list items and first lines may be indented...
 _MIN_ALIGNED_LINES = 2  # ...and at least this many. The gap that a formula leaves in a sentence is elsewhere on each line.
+_MIN_LINE_WORDS = 4  # Where every line holds all columns, shorter lines in the first one are labels of table rows.
 _CLOSING = ",.;:)"  # A line that starts with one goes on from the text before the gap.
+_OPEN_ENDS = ",-\u2019"  # Like a letter, what a line may end with in the middle of a sentence.
 _WORD_START = re.compile(r"[^\W\d_A-Z]\w*(?:[,.;:)\u2019'-]|\s|$)")  # A lowercase word that is not a name in code.
 
 
@@ -127,25 +130,45 @@ def _is_column(cells: list[str], lefts: list[float]) -> bool:
     )
 
 
-def _wraps(above: str, below: str) -> bool:
-    """Whether a sentence runs from one line of a column to the next (lines of code do not count)."""
-    return (above[-1].isalpha() or above[-1] in ",-") and _WORD_START.match(below) is not None
+def _run_ons(cells: list[str], lines: list[_Line]) -> list[tuple[int, int]]:
+    """The pairs of lines between which a sentence of the column runs on (lines of code do not count).
+
+    `cells` holds the column's text on every line, empty where it has none. The two lines must
+    adjoin, as the labels of two table rows with an empty line between them are no sentence.
+    """
+    filled = [index for index, cell in enumerate(cells) if cell]
+    return [
+        (above, below)
+        for above, below in zip(filled, filled[1:])
+        if (cells[above][-1].isalpha() or cells[above][-1] in _OPEN_ENDS)
+        and _WORD_START.match(cells[below])
+        and _adjoins(lines[above], lines[below])
+    ]
 
 
-def _row_starts(cells: list[list[str]]) -> list[int]:
-    """The lines where a table row starts, given each column's text on every line, empty where it has none."""
-    starts = [0]
-    for index in range(1, len(cells[0])):
-        if not cells[0][index] or cells[0][index - 1] or not any(cells[0][starts[-1] : index]):
-            continue
-        runs_on = False
-        for column in cells:
-            above = next((cell for cell in reversed(column[starts[-1] : index]) if cell), "")
-            below = next((cell for cell in column[index:] if cell), "")
-            runs_on = runs_on or bool(above and below and _wraps(above, below))
-        if not runs_on:
-            starts.append(index)
-    return starts
+def _row_starts(first: list[str], run_ons: list[list[tuple[int, int]]]) -> list[int]:
+    """The lines where a table row starts, given the first column's text on every line."""
+    return [0] + [
+        index
+        for index in range(1, len(first))
+        if first[index]
+        and not first[index - 1]
+        and any(first[:index])
+        and not any(above < index <= below for pairs in run_ons for above, below in pairs)
+    ]
+
+
+def _reads_by_column(cells: list[list[str]], run_ons: list[list[tuple[int, int]]], start: int, end: int) -> bool:
+    """Whether reading the lines from `start` to `end` across would break sentences of two columns."""
+    if all(cell for column in cells for cell in column[start:end]):
+        if sum(len(cell.split()) for cell in cells[0][start:end]) < _MIN_LINE_WORDS * (end - start):
+            return False
+    return any(
+        start <= above and below < end and other_above < below and other_below > above
+        for above, below in run_ons[0]
+        for pairs in run_ons[1:]
+        for other_above, other_below in pairs
+    )
 
 
 def _by_column(lines: list[_Line], gutter: float) -> list[PageChar] | None:
@@ -160,19 +183,14 @@ def _by_column(lines: list[_Line], gutter: float) -> list[PageChar] | None:
     if sum(sum(map(bool, row)) > 1 for row in zip(*pieces)) < _MIN_JOINED_LINES:
         return None
     cells = [[" ".join(piece.text for piece in row) for row in column] for column in pieces]
-    wraps = False
     for texts, column in zip(cells, pieces):
-        texts = [text for text in texts if text]
-        if not _is_column(texts, [row[0].left for row in column if row]):
+        if not _is_column([text for text in texts if text], [row[0].left for row in column if row]):
             return None
-        wraps = wraps or any(map(_wraps, texts, texts[1:]))
-    if not wraps:
-        return None
+    run_ons = [_run_ons(texts, lines) for texts in cells]
     ordered: list[PageChar] = []
-    starts = _row_starts(cells)
+    starts = _row_starts(cells[0], run_ons)
     for start, end in zip(starts, [*starts[1:], len(lines)]):
-        by_line = [id(piece) for line in lines[start:end] for piece in line.pieces]
-        if by_line == [id(piece) for column in pieces for row in column[start:end] for piece in row]:
+        if not _reads_by_column(cells, run_ons, start, end):
             ordered.extend(char for line in lines[start:end] for char in line.chars)
             continue
         for column in pieces:
