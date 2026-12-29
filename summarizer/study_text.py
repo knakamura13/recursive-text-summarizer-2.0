@@ -177,15 +177,45 @@ def _read_list(lines: list[str], index: int, out: _Builder) -> int:
     return index
 
 
-def without_items(blocks: list[Block], removed: set[int]) -> list[Block]:
-    """The blocks with the named items taken out. Numbers of the others stay."""
+def corrected_items(items: dict[int, Item], corrections: dict[int, str]) -> dict[int, Item]:
+    """The items with their new text. A correction that cannot take the place is left out."""
+    corrected: dict[int, Item] = {}
+    for n, correction in corrections.items():
+        # An item is one line. An answer may add the line after it, which is still there,
+        # and may repeat the number that the check shows before the item.
+        first = next(iter(correction.strip().splitlines()), "")
+        text = " ".join(first.split()).removeprefix(f"{n}. ")
+        cells: tuple[str, ...] = ()
+        if items[n].cells:
+            cells = _cells(text)
+            if len(cells) != len(items[n].cells):
+                continue
+            text = " | ".join(cells)
+        if re.search(r"\w", text) and text != items[n].text:
+            corrected[n] = Item(n, text, cells)
+    return corrected
+
+
+def without_items(
+    blocks: list[Block], removed: set[int], corrected: dict[int, Item] | None = None
+) -> list[Block]:
+    """The blocks with the named items corrected or taken out. Numbers of the others stay."""
+    instead = corrected or {}
+
+    def rest_of(items: tuple[Item, ...]) -> tuple[Item, ...]:
+        return tuple(
+            instead.get(item.n, item)
+            for item in items
+            if item.n in instead or item.n not in removed
+        )
+
     kept: list[Block] = []
     for block in blocks:
-        items = tuple(item for item in block.items if item.n not in removed)
+        items = rest_of(block.items)
         entries = tuple(
             ListEntry(entry.depth, entry.marker, rest)
             for entry in block.entries
-            if (rest := tuple(item for item in entry.items if item.n not in removed))
+            if (rest := rest_of(entry.items))
         )
         if items or entries:
             kept.append(Block(block.kind, items, block.level, block.header, entries))

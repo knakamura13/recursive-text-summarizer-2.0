@@ -70,7 +70,7 @@ const STUDY: StudySummary = {
 			entries: []
 		}
 	],
-	removed: [{ text: 'It was painted green.', mark: { label: 'wrong', reading_says: 'It was painted white.' } }],
+	removed: [{ text: 'It was painted green.', mark: { label: 'wrong', reading_says: 'It was painted white.' }, correction: 'It was painted **white**.' }],
 	models: ['claude-sonnet-5-6'],
 	cost_usd: 0.24
 };
@@ -109,6 +109,7 @@ function seed(overrides: MockSeed = {}): MockSeed {
 			reading_words: 900,
 			estimated_summary_words: 360,
 			estimated_cost_usd: 0.03,
+			estimated_cost_high_usd: 0.05,
 			page_pictures: 2,
 			errors: [],
 			warnings: []
@@ -153,7 +154,7 @@ test('a section is chosen, priced and sent', async ({ page }) => {
 
 	await page.getByLabel('Section', { exact: true }).selectOption({ label: 'Chapter two (pp. 2–3, 900 words)' });
 	await page.getByRole('radio', { name: 'Quality' }).check();
-	await expect(page.getByTestId('study-cost')).toHaveText('about $0.03');
+	await expect(page.getByTestId('study-cost')).toHaveText('$0.03 to $0.05');
 	await expect(page.getByTestId('study-pictures')).toHaveText('2 pages');
 	await expect(page.getByText('is sent to Anthropic')).toBeVisible();
 	await start.click();
@@ -224,13 +225,14 @@ test('a sentence opens its best passage, and a marked one says why', async ({ pa
 	await expect(page.locator('mark').filter({ hasText: 'The keeper sleeps' })).toBeInViewport();
 });
 
-test('a table row opens its passage, and removed sentences are listed', async ({ page }) => {
+test('a table row opens its passage, and corrected sentences are listed', async ({ page }) => {
 	await openSummary(page);
 	await page.getByRole('cell', { name: 'Painted' }).click();
 	await expect(page.getByTestId('study-panel')).toContainText('painted white in 1950');
 	await page.getByRole('button', { name: '1950', exact: true }).press('Enter');
 	await expect(page.getByTestId('study-panel')).toHaveCount(0);
-	await page.getByText('1 sentence was removed because the reading contradicts it').click();
+	await page.getByText('1 sentence was corrected because the reading contradicts it').click();
+	await expect(page.getByText('Now: It was painted white.')).toBeVisible();
 	await expect(page.getByText('It was painted green.')).toBeVisible();
 });
 

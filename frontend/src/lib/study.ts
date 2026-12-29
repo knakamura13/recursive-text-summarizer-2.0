@@ -1,6 +1,6 @@
 // Pure helpers of the study summary: the part of the Document to read, inline
 // Markdown, and what a mark means.
-import type { OutlineSection, SourcePage, StudyBlock, StudyItem, StudyLevel, StudyMark } from '$lib/api/types';
+import type { OutlineSection, SourcePage, StudyBlock, StudyItem, StudyLevel, StudyMark, StudyRemoved } from '$lib/api/types';
 import { formatCount, formatPages } from '$lib/format';
 
 export interface StudyLevelOption {
@@ -65,7 +65,28 @@ export function formatCost(dollars: number): string {
 	return `$${dollars.toFixed(2)}`;
 }
 
+/** The estimate of a Run: one figure, or a range when a second check may be needed. */
+export function costRange(low: number, high?: number | null): string {
+	const [from, to] = [formatCost(low), formatCost(high ?? low)];
+	if (from !== to) return low < 0.01 ? `up to ${to}` : `${from} to ${to}`;
+	return low < 0.01 ? from : `about ${from}`;
+}
+
 // --- The summary -------------------------------------------------------------
+
+/** What the check did with the sentences that the reading contradicts. */
+export function removedText(removed: StudyRemoved[]): string {
+	const corrected = removed.filter((item) => item.correction).length;
+	const gone = removed.length - corrected;
+	const sentences = (count: number) => `${formatCount(count)} ${count === 1 ? 'sentence was' : 'sentences were'}`;
+	const what =
+		corrected && gone
+			? `${sentences(corrected)} corrected and ${formatCount(gone)} removed`
+			: corrected
+				? `${sentences(corrected)} corrected`
+				: `${sentences(gone)} removed`;
+	return `${what} because the reading contradicts ${removed.length === 1 ? 'it' : 'them'}`;
+}
 
 export const MARK_TEXT: Record<StudyMark['label'], string> = {
 	wrong: 'The reading may say something different.',

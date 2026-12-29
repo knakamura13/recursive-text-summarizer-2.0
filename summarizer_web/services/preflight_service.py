@@ -260,6 +260,7 @@ def _preflight_study(
                 "reading_words": words,
                 "estimated_summary_words": guess.summary_words,
                 "estimated_cost_usd": guess.cost_usd,
+                "estimated_cost_high_usd": guess.cost_high_usd,
                 "estimated_seconds": guess.seconds,
                 "page_pictures": guess.pictures,
             }

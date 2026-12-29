@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { OutlineSection } from '$lib/api/types';
-import { formatCost, inlineParts, pagesReading, plainInline, sectionLabel, sectionReading } from '$lib/study';
+import { costRange, formatCost, inlineParts, pagesReading, plainInline, removedText, sectionLabel, sectionReading } from '$lib/study';
 
 const marked = (markdown: string) =>
 	inlineParts(markdown)
@@ -62,4 +62,28 @@ describe('the part to read', () => {
 
 it('formats a cost in dollars', () => {
 	expect([0.004, 0.0132, 0.2241, 1].map(formatCost)).toEqual(['less than $0.01', '$0.01', '$0.22', '$1.00']);
+});
+
+describe('costRange', () => {
+	it('shows a range only when the second check changes the figure', () => {
+		expect(costRange(0.2274, 0.3329)).toBe('$0.23 to $0.33');
+		expect(costRange(0.03, 0.03)).toBe('about $0.03');
+		expect(costRange(0.03)).toBe('about $0.03');
+		expect(costRange(0.004, 0.004)).toBe('less than $0.01');
+		expect(costRange(0.004, 0.012)).toBe('up to $0.01');
+	});
+});
+
+describe('removedText', () => {
+	const gone = { text: 'a', mark: { label: 'wrong' as const, reading_says: 'b' } };
+	const fixed = { ...gone, correction: 'c' };
+
+	it('counts corrected and removed sentences', () => {
+		expect(removedText([gone])).toBe('1 sentence was removed because the reading contradicts it');
+		expect(removedText([fixed])).toBe('1 sentence was corrected because the reading contradicts it');
+		expect(removedText([fixed, fixed])).toBe('2 sentences were corrected because the reading contradicts them');
+		expect(removedText([fixed, fixed, gone])).toBe(
+			'2 sentences were corrected and 1 removed because the reading contradicts them'
+		);
+	});
 });
