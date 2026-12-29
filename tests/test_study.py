@@ -153,9 +153,52 @@ def test_a_sentence_goes_only_when_two_checks_call_it_wrong() -> None:
 
     checked = run_check(checker)
 
-    assert [text for text, _ in checked.removed] == ["The moon pulls the sea."]
+    assert [(r.text, r.correction) for r in checked.removed] == [("The moon pulls the sea.", None)]
     assert {n: m.label for n, m in checked.marks.items()} == {3: "wrong", 7: "lost_condition"}
     assert "Check items 2, 3 only." in checker.prompts[1]
+
+
+def all_items(blocks) -> dict[int, object]:
+    return {item.n: item for block in blocks for item in block.all_items()}
+
+
+def test_a_correction_takes_the_place_so_the_next_sentence_keeps_its_subject() -> None:
+    draft = "**Ada Stone** built the pier in 1950. She also paid for it.\n"
+    fixed = "**Ada Stone** built the pier in 1901."
+    checker = Checker([mark(1, "wrong")], [{**mark(1, "wrong"), "correction": f"1. {fixed}"}])
+
+    checked = check_summary(
+        checker, title="T", source="source", draft=draft, checker=SONNET, timeout=60
+    )
+
+    assert to_markdown(checked.blocks) == f"{fixed} She also paid for it.\n"
+    assert [r.correction for r in checked.removed] == [fixed]
+    assert checked.marks == {}
+    # Only the second check asks for corrections: the first is the measured prompt.
+    assert ['"correction"' in prompt for prompt in checker.prompts] == [False, True]
+
+
+@pytest.mark.parametrize(
+    ("correction", "cells"),
+    [
+        ("Neap | small", ("Neap", "small")),
+        ("| Neap | small |", ("Neap", "small")),
+        ("Neap | small | often", None),
+        ("Spring | large", None),
+        ("", None),
+    ],
+)
+def test_a_corrected_row_keeps_its_width_or_goes(correction, cells) -> None:
+    draft = "| Tide | Size |\n|---|---|\n| Spring | large |\n| King | larger |\n"
+    checker = Checker([mark(1, "wrong")], [{**mark(1, "wrong"), "correction": correction}])
+
+    checked = check_summary(
+        checker, title="T", source="source", draft=draft, checker=SONNET, timeout=60
+    )
+
+    items = all_items(checked.blocks)
+    assert (items[1].cells if 1 in items else None) == cells
+    assert items[2].cells == ("King", "larger")
 
 
 def test_no_second_check_without_a_wrong_sentence_and_headings_stay() -> None:
@@ -179,6 +222,15 @@ def test_costs_follow_the_list_price() -> None:
     assert cost_usd(HAIKU, 50_000, 10_000) == pytest.approx(0.01)
     assert cost_usd(HAIKU, 200_000, 0) == pytest.approx(0.1)
     assert cost_usd("another-model", 1, 1) is None
+
+
+def test_the_high_estimate_covers_a_second_check() -> None:
+    # The Run of 2026-12-28 with a second check: 8,107 words, 4 pictures, $0.32.
+    guess = estimate("balanced", 53_800, 8_107, 4)
+    assert guess.cost_usd < 0.32 < guess.cost_high_usd < 0.36
+    # Speed checks nothing.
+    speed = estimate("speed", 53_800, 8_107)
+    assert speed.cost_high_usd == speed.cost_usd
 
 
 def test_estimates_grow_with_the_setting() -> None:

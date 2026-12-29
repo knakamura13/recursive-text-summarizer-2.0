@@ -217,7 +217,10 @@ def run_study(
         reading_words=len(reading.split()),
         word_count=len(markdown.split()),
         blocks=_blocks(checked.blocks, checked.marks, passages, text, start, pages),
-        removed=[StudyRemoved(text=text, mark=_mark(mark)) for text, mark in checked.removed],
+        removed=[
+            StudyRemoved(text=item.text, mark=_mark(item.mark), correction=item.correction)
+            for item in checked.removed
+        ],
         models=list(dict.fromkeys(str(call["model"]) for call in state.calls)),
         cost_usd=state.cost(),
     )

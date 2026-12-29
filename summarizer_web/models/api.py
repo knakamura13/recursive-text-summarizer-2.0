@@ -389,6 +389,8 @@ class PreflightResponse(ApiModel):
     reading_words: int | None = None
     estimated_summary_words: int | None = None
     estimated_cost_usd: float | None = None
+    # The same with the second check that a contradicted sentence calls for.
+    estimated_cost_high_usd: float | None = None
     # Study summaries: how many pages Claude also reads as pictures.
     page_pictures: int | None = None
     model_installed: bool | None = None
@@ -752,8 +754,12 @@ class StudyBlock(ApiModel):
 
 
 class StudyRemoved(ApiModel):
+    """A sentence that two checks called wrong. `correction` is the text that
+    took its place, or None when it was taken out."""
+
     text: str
     mark: StudyMark
+    correction: str | None = None
 
 
 class StudySummaryResponse(ApiModel):

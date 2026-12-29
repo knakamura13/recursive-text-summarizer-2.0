@@ -241,6 +241,8 @@ export interface Preflight {
 	reading_words?: number | null;
 	estimated_summary_words?: number | null;
 	estimated_cost_usd?: number | null;
+	/** The same with the second check that a contradicted sentence calls for. */
+	estimated_cost_high_usd?: number | null;
 	/** Study summaries: how many pages Claude also reads as pictures. */
 	page_pictures?: number | null;
 	errors: Notice[];
@@ -565,6 +567,12 @@ export interface StudyBlock {
 
 // GET /api/v1/runs/{id}/study. `checked` is false when no check ran, so a
 // sentence without a mark then says nothing about its accuracy.
+export interface StudyRemoved {
+	text: string;
+	mark: StudyMark;
+	correction?: string | null;
+}
+
 export interface StudySummary {
 	available: boolean;
 	title: string;
@@ -578,7 +586,8 @@ export interface StudySummary {
 	reading_words: number;
 	word_count: number;
 	blocks: StudyBlock[];
-	removed: { text: string; mark: StudyMark }[];
+	/** What two checks called wrong. `correction` is the text now in its place, if any. */
+	removed: StudyRemoved[];
 	models: string[];
 	cost_usd: number | null;
 }

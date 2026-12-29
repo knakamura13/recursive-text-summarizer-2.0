@@ -229,7 +229,9 @@ def test_the_page_gets_marks_passages_pages_and_cost(client, document, monkeypat
     assert result["available"] and result["checked"]
     assert (result["title"], result["page_start"], result["page_end"]) == ("Chapter two", 2, 4)
     assert result["unread_pages"] == [3]
-    assert [r["text"] for r in result["removed"]] == ["The lighthouse was painted green in 1950."]
+    assert [(r["text"], r["correction"]) for r in result["removed"]] == [
+        ("The lighthouse was painted green in 1950.", None)
+    ]
     heading, paragraph, bullets = result["blocks"]
     assert (heading["kind"], heading["level"]) == ("heading", 1)
     lamp = paragraph["items"][0]
@@ -243,6 +245,19 @@ def test_the_page_gets_marks_passages_pages_and_cost(client, document, monkeypat
     assert keeper["passages"][0]["page_start"] == 4
     # Three requests of 10,000 tokens in and 1,000 out.
     assert result["cost_usd"] == pytest.approx(0.09)
+
+
+def test_a_corrected_sentence_is_published_with_its_passage(client, document, monkeypatch) -> None:
+    fixed = "The lighthouse was painted red in 1950."
+    run_id, _ = run(monkeypatch, document, Claude([WRONG], [{**WRONG, "correction": fixed}]))
+    result = study(client, run_id)
+
+    sentence = result["blocks"][1]["items"][0]
+    assert sentence["text"] == fixed and sentence["mark"] is None
+    assert "painted red" in sentence["passages"][0]["quote"]
+    assert result["removed"][0]["correction"] == fixed
+    exported = client.get(f"/api/v1/runs/{run_id}/export/txt").text
+    assert fixed in exported and "green" not in exported
 
 
 def test_exports_carry_the_summary_and_its_marks(client, document, monkeypatch) -> None:
@@ -341,7 +356,8 @@ def test_preflight_estimates_words_cost_and_time(client, document) -> None:
     assert result["ok"], result
     assert result["selected_strategy"] == "study"
     assert result["reading_words"] == len((TWO + PART).split())
-    assert result["estimated_cost_usd"] > 0 and result["estimated_seconds"] > 0
+    assert 0 < result["estimated_cost_usd"] < result["estimated_cost_high_usd"]
+    assert result["estimated_seconds"] > 0
     assert result["warnings"] == []
 
 

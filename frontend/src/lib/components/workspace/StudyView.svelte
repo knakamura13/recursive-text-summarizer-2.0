@@ -6,7 +6,7 @@
 	import type { Run, StudyItem, StudyPassage, StudySummary } from '$lib/api/types';
 	import { formatCount, formatPages } from '$lib/format';
 	import type { TextRange } from '$lib/source/sourceModel';
-	import { formatCost, inlineParts, MARK_TEXT, plainInline, studyItems, studyLevelLabel, type InlinePart } from '$lib/study';
+	import { formatCost, inlineParts, MARK_TEXT, plainInline, removedText, studyItems, studyLevelLabel, type InlinePart } from '$lib/study';
 	import ExportDialog from './ExportDialog.svelte';
 
 	interface Props {
@@ -271,15 +271,16 @@
 
 		{#if summary.removed.length > 0}
 			<details class="removed">
-				<summary title="Show or hide what was removed">
-					{summary.removed.length === 1
-						? '1 sentence was removed because the reading contradicts it'
-						: `${formatCount(summary.removed.length)} sentences were removed because the reading contradicts them`}
+				<summary title="Show or hide the contradicted sentences">
+					{removedText(summary.removed)}
 				</summary>
 				<ul>
 					{#each summary.removed as removed, i (i)}
 						<li>
 							<p class="removed-text">{plainInline(removed.text)}</p>
+							{#if removed.correction}
+								<p class="removed-now">Now: {plainInline(removed.correction)}</p>
+							{/if}
 							<p class="removed-why">{removed.mark.reading_says}</p>
 						</li>
 					{/each}
@@ -618,6 +619,11 @@
 		font-family: var(--font-serif);
 		text-decoration: line-through;
 		color: var(--color-text-muted);
+	}
+
+	.removed-now {
+		margin: 0.15rem 0 0;
+		font-family: var(--font-serif);
 	}
 
 	.removed-why {

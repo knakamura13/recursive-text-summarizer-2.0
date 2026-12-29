@@ -322,7 +322,7 @@ export SUMMARIZER_DATA_DIR="$HOME/.local/share/recursive-text-summarizer"
 A study summary can stand in for one chapter or article. Claude writes headings, lists and tables in one request. A second request checks every sentence against the reading.
 
 1. Create an API key in the [Claude Console](https://platform.claude.com/), in a workspace of its own.
-2. Set a monthly spend limit on that workspace. The app shows an estimate before each Run but enforces no limit.
+2. Set a monthly spend limit on that workspace. The app shows an estimate before each Run but enforces no limit. The upper figure includes the second check, which runs only when the first one finds a contradicted sentence.
 3. Export the key and start the server:
 
    ```sh
@@ -340,7 +340,7 @@ A study summary can stand in for one chapter or article. Claude writes headings,
    | Balanced | Sonnet 5.6 | about 40% | Sonnet 5.6 |
    | Quality | Sonnet 5.6 | more than half | Sonnet 5.6 |
 
-Select a sentence to see where the reading says it. A `?` marks a doubtful sentence. The page lists each sentence that was removed because two checks found that the reading contradicts it.
+Select a sentence to see where the reading says it. A `?` marks a doubtful sentence. When two checks find that the reading contradicts a sentence, the app corrects it from the reading, or removes it if the check gives no usable correction. The page lists each of these sentences with the reason.
 
 The text of a PDF page often loses formulas and figures. Claude therefore gets a page picture of each page of the reading that has a formula, a figure or a scan. Each picture adds less than $0.01 to a Balanced Run, and the estimate counts them. A PNG or JPEG photo of a page is sent as well. A reading can have at most 300 such pages. Pictures inside DOCX and EPUB files are not sent.
 

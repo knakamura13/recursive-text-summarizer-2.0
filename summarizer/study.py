@@ -2,8 +2,10 @@
 
 One request reads the whole text and writes the summary. A second request
 compares every numbered sentence with the reading and labels the doubtful
-ones. A sentence labelled `wrong` is checked once more, and code removes it
-only when both checks call it wrong. Everything else stays, with its mark.
+ones. A sentence labelled `wrong` is checked once more. When both checks call
+it wrong, the correction from the second check takes its place, because the
+sentences after it may depend on it. Code removes it only when that check gives
+no usable correction. Everything else stays, with its mark.
 
 The prompts are the ones measured in the audit of December 2026. Changing a
 word of them needs a new measurement.
@@ -23,7 +25,7 @@ from summarizer.providers.base import (
     ProviderResponseError,
     RequestImage,
 )
-from summarizer.study_text import Block, parse_blocks, without_items
+from summarizer.study_text import Block, corrected_items, parse_blocks, without_items
 
 StudyLevel = Literal["speed", "balanced", "quality"]
 MarkLabel = Literal["wrong", "lost_condition", "not_in_reading"]
@@ -155,21 +157,37 @@ Reply with one JSON object and nothing else. Leave out every item that is right:
 {{"marks": [{{"n": 12, "label": "wrong", "reading_says": "words copied from the reading, or what is missing from it"}}]}}
 """
 
+# Added to the second check only, so the first one stays the prompt that was measured.
+_CORRECT = """
+Add a "correction" to the entry of every item that you mark "wrong": the item written again with the contradicted claim put right from the reading. Change nothing else. Keep the names, the bold and the other claims, and write a table row as its cells with | between them. The items before and after it stay as they are, so the correction must still fit between them. If the whole item is wrong, write what the reading says on that point.
+{"marks": [{"n": 12, "label": "wrong", "reading_says": "words copied from the reading", "correction": "the whole item, corrected"}]}
+"""
+
 
 @dataclass(frozen=True, slots=True)
 class Mark:
     n: int
     label: MarkLabel
     reading_says: str
+    correction: str = ""
+
+
+@dataclass(frozen=True, slots=True)
+class RemovedItem:
+    """The draft's text, its first mark, and the text now in its place, if any."""
+
+    text: str
+    mark: Mark
+    correction: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
 class CheckedSummary:
-    """`removed` pairs the text of each removed item with its first mark."""
+    """`removed` holds what two checks called wrong."""
 
     blocks: list[Block]
     marks: dict[int, Mark]
-    removed: list[tuple[str, Mark]]
+    removed: list[RemovedItem]
 
 
 def _inside_reading(text: str) -> str:
@@ -214,13 +232,14 @@ def check_prompt(
         if block.kind == "table":
             lines.append("| " + " | ".join(block.header) + " |")
         lines.extend(f"{item.n}. {item.text}" for item in block.all_items())
-    return _CHECK.format(
+    prompt = _CHECK.format(
         title=_attribute(title),
         source=_inside_reading(source),
         summary=_inside_reading("\n".join(lines)),
         range="every item" if only is None else f"items {', '.join(map(str, only))} only",
         pictures=_about(pictures, _CHECK_PICTURES),
     )
+    return prompt if only is None else prompt + _CORRECT
 
 
 class UnreadableCheckError(ProviderResponseError):
@@ -237,9 +256,10 @@ def parse_marks(text: str, known: set[int]) -> dict[int, Mark]:
         for entry in entries:
             number, label = int(entry["n"]), entry["label"]
             if number in known and label in MARK_LABELS:
-                marks.setdefault(
-                    number, Mark(number, label, str(entry.get("reading_says") or "").strip())
+                says, correction = (
+                    str(entry.get(key) or "").strip() for key in ("reading_says", "correction")
                 )
+                marks.setdefault(number, Mark(number, label, says, correction))
         return marks
     except (ValueError, KeyError, TypeError, AttributeError) as error:
         raise UnreadableCheckError("the check did not return a readable list of marks") from error
@@ -280,7 +300,7 @@ def check_summary(
     timeout: float,
     pictures: Sequence[RequestImage] = (),
 ) -> CheckedSummary:
-    """Mark the draft's doubtful items and remove those that two checks call wrong."""
+    """Mark the draft's doubtful items and correct those that two checks call wrong."""
     blocks = parse_blocks(draft)
     items = {item.n: item for block in blocks for item in block.all_items()}
     headings = {item.n for block in blocks if block.kind == "heading" for item in block.items}
@@ -302,14 +322,20 @@ def check_summary(
             return parse_marks(ask(request).text, known)
 
     marks = check(None)
-    # A heading carries the text below it, so it can be marked but never removed.
+    # A heading carries the text below it, so it can be marked but never replaced.
     wrong = sorted(n for n, mark in marks.items() if mark.label == "wrong" and n not in headings)
-    removed: list[tuple[str, Mark]] = []
+    removed: list[RemovedItem] = []
     if wrong:
         second = check(wrong)
-        gone = {n for n in wrong if n in second and second[n].label == "wrong"}
-        removed = [(items[n].text, marks.pop(n)) for n in sorted(gone)]
-        blocks = without_items(blocks, gone)
+        gone = [n for n in wrong if n in second and second[n].label == "wrong"]
+        corrected = corrected_items(items, {n: second[n].correction for n in gone})
+        removed = [
+            RemovedItem(
+                items[n].text, marks.pop(n), corrected[n].text if n in corrected else None
+            )
+            for n in gone
+        ]
+        blocks = without_items(blocks, set(gone), corrected)
     return CheckedSummary(blocks, marks, removed)
 
 
@@ -325,7 +351,10 @@ def cost_usd(model: str, input_tokens: int, output_tokens: int) -> float | None:
 
 @dataclass(frozen=True, slots=True)
 class StudyEstimate:
+    """`cost_high_usd` is the cost with a second check. It equals `cost_usd` without checks."""
+
     cost_usd: float
+    cost_high_usd: float
     seconds: float
     summary_words: int
     pictures: int
@@ -338,9 +367,15 @@ def estimate(level: StudyLevel, characters: int, words: int, pictures: int = 0) 
     reading_tokens = characters / 3 + 700 + pictures * PICTURE_TOKENS
     summary_words = round(words * preset.written_share)
     dollars = cost_usd(preset.writer, int(reading_tokens), int(words * preset.output_tokens_per_word))
+    high = dollars
     seconds = 10 + words / preset.words_per_second
     if preset.checker is not None:
-        checked = cost_usd(preset.checker, int(reading_tokens + summary_words * 2.4), 2_900)
-        dollars = (dollars or 0) + (checked or 0)
+        check_tokens = int(reading_tokens + summary_words * 2.4)
+        dollars = (dollars or 0) + (cost_usd(preset.checker, check_tokens, 2_900) or 0)
+        # One Balanced Run in nine needed the second check. The most that a Run
+        # cost was 10% above the estimate, the second check aside (44 Runs).
+        high = 1.1 * (dollars + (cost_usd(preset.checker, check_tokens, 1_000) or 0))
         seconds += 25
-    return StudyEstimate(round(dollars or 0, 4), round(seconds), summary_words, pictures)
+    return StudyEstimate(
+        round(dollars or 0, 4), round(high or 0, 4), round(seconds), summary_words, pictures
+    )
