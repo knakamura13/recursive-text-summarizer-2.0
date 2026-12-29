@@ -183,6 +183,7 @@ def test_a_correction_takes_the_place_so_the_next_sentence_keeps_its_subject() -
     [
         ("Neap | small", ("Neap", "small")),
         ("| Neap | small |", ("Neap", "small")),
+        ("Neap | small\n| King | larger |", ("Neap", "small")),
         ("Neap | small | often", None),
         ("Spring | large", None),
         ("", None),

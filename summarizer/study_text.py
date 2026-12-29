@@ -181,8 +181,10 @@ def corrected_items(items: dict[int, Item], corrections: dict[int, str]) -> dict
     """The items with their new text. A correction that cannot take the place is left out."""
     corrected: dict[int, Item] = {}
     for n, correction in corrections.items():
-        # The check shows each item behind its number, so an answer may repeat it.
-        text = " ".join(correction.split()).removeprefix(f"{n}. ")
+        # An item is one line. An answer may add the line after it, which is still there,
+        # and may repeat the number that the check shows before the item.
+        first = next(iter(correction.strip().splitlines()), "")
+        text = " ".join(first.split()).removeprefix(f"{n}. ")
         cells: tuple[str, ...] = ()
         if items[n].cells:
             cells = _cells(text)
